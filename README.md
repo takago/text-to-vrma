@@ -10,7 +10,101 @@
 
 主な目的は，[FusionVRM](https://github.com/takago/FusionVRM) のようなアプリケーションから，現在のキャラクターの姿勢に応じたVRMAモーションをその場で生成することです．FusionVRM専用ではなく，HTTP APIを利用する他のアプリケーションからも使用できます．
 
-## Forkで追加した機能
+## 1．手っ取り早くサービス化して使う（推奨）
+
+対象：Linux Mint / UbuntuなどのLinuxとNVIDIA GPU（NF4版）．NVIDIAドライバとGitは事前に導入してください．`nvidia-smi` でGPUを確認します．初回はモデルの取得に十分なディスク容量とネット接続が必要です．通常ユーザで実行します．
+
+### 1-1．インストール
+
+```bash
+cd ~
+git clone https://github.com/takago/text-to-vrma.git
+cd text-to-vrma
+bash install.sh
+```
+
+別のPCからFusionVRMなどで利用する場合は，最後の行を `bash install.sh --host 0.0.0.0` に置き換えてください．
+
+依存ライブラリ，モデルの取得，APIトークンの生成，systemdユーザサービスの登録・有効化・起動を自動で行います．`install-service.sh` を別途実行する必要はありません．
+
+### 1-2．動作確認
+
+モデル読み込み完了後に実行します．
+
+```bash
+bash check.sh
+bash check.sh --generate
+```
+
+2行目は英語の生成試験で `test.vrma` を保存します（既存ファイルは上書きしません）．
+
+### 1-3．FusionVRMなどから接続
+
+| 設定項目 | 値 |
+|---|---|
+| APIベースURL | `http://127.0.0.1:8787/v1` |
+| APIトークン | `.env` の `TEXT_TO_MOTION_API_TOKEN` |
+
+別のPCから接続する場合は，URLの `127.0.0.1` をサーバのIPアドレスに置き換えます．接続元を制限し，信頼できないネットワークではTLSを使用してください．ARDYの内部ポートや認証情報は公開しないでください．
+
+### 1-4．ログイン前から起動する場合（任意）
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+これでログアウト後もユーザサービスを稼働させられます．
+
+## 2．サービスの操作
+
+| 操作 | コマンド |
+|---|---|
+| 状態確認 | `systemctl --user status text-to-vrma` |
+| ログ確認 | `journalctl --user -u text-to-vrma -f` |
+| 停止 | `systemctl --user stop text-to-vrma` |
+| 起動 | `systemctl --user start text-to-vrma` |
+| 再起動 | `systemctl --user restart text-to-vrma` |
+| サービス解除 | `bash uninstall-service.sh` |
+
+サービス解除ではソース，モデル，`.env`，systemd追加設定，linger設定を削除しません．
+
+## 3．ホスト・ポートを指定して使う場合
+
+インストール時に指定します．
+
+```bash
+bash install.sh --host 0.0.0.0 --port 8787 --ardy_port 2337
+```
+
+| オプション | 既定値 |
+|---|---|
+| `--host`（API待ち受け） | `127.0.0.1` |
+| `--port`（APIポート） | `8787` |
+| `--ardy_port`（内部ARDYポート） | `2337` |
+
+ARDYはループバック固定です．既存の `.env` は明示指定した通信設定のみ変更し，トークンなどを保持します．既存サービスは先に停止してください．
+
+## 4．サービス化せずに手動で使う場合
+
+```bash
+bash install.sh --no-service
+bash start.sh
+```
+
+停止はCtrl+Cです．後からサービス化する場合は手動起動を停止して `bash install-service.sh` を実行します．既存サービスがある場合は先に停止してください．
+
+## 5．更新する場合
+
+```bash
+cd ~/text-to-vrma
+systemctl --user stop text-to-vrma
+git pull --ff-only
+bash install.sh
+```
+
+手動起動の場合も先に停止してください．既存設定とモデルキャッシュを再利用します．詳細設定，標準エンコーダ，pipの障害対策（`--clean-pip`）は[詳しい導入手順](docs/fork-setup.md)を参照してください．一括インストーラとsystemdのGPU実機試験は公開準備時点で未実施です．
+
+## 6．Forkで追加した機能とAPI
 
 - `initialPose`：生成モーションの開始姿勢を指定．
 - `targetPose`：生成モーションの終了姿勢を指定．
@@ -22,78 +116,7 @@
 
 本家が提供するWeb UI，LLMキーフレーム生成，通常のARDY生成，VRMA出力などは本家由来の機能です．詳細は[本家のリポジトリ](https://github.com/Kirakun0328/text-to-vrma)を参照してください．本Forkで全機能を再検証したわけではありません．
 
-## Linuxでの簡単インストール（NVIDIA GPU / NF4）
-
-Linux Mint / UbuntuなどのLinuxで，NVIDIAドライバが動作していること（`nvidia-smi`）を確認してください．通常ユーザで実行します．`git` がなければ，Mint / Ubuntuでは `sudo apt install git` で導入してください．初回は大容量のモデルを取得します．十分なディスク空き容量とネット接続が必要です．
-
-```bash
-cd ~
-git clone https://github.com/takago/text-to-vrma.git
-cd text-to-vrma
-bash install.sh
-```
-
-これだけでNode.js・npmの準備（必要時のみ公式Node.js 22をユーザ領域に取得），npm依存関係，ARDY，NF4用ライブラリ，モデルの取得，API設定の作成，systemdユーザサービスの登録・自動起動設定・起動要求まで行います．既存の正常なARDY仮想環境とモデルキャッシュを再利用します．ドライバの導入は行いません．
-
-別のPC上のFusionVRMから利用する**新規インストール**では，代わりに次を実行します．
-
-```bash
-bash install.sh --host 0.0.0.0 --port 8787 --ardy_port 2337
-```
-
-新規の `.env` に安全な乱数からAPIトークンを生成します．既存の `.env` は明示指定した通信設定のみ変更し，トークン等は保持します．既定のAPI URLは `http://127.0.0.1:8787/v1` です．LAN利用時はサーバのIPアドレスに置き換え，`.env` の `TEXT_TO_MOTION_API_TOKEN` をクライアントに設定してください．認証情報は公開せず，接続元を制限し，信頼できないネットワークではTLSを使用してください．内部ARDYポート2337を外部に公開しないでください．
-
-モデルの読み込み完了後に動作確認します．
-
-```bash
-bash check.sh
-bash check.sh --generate  # 英語の生成試験，test.vrmaを保存（既存ファイルは上書きしない）
-```
-
-別途手動起動したい場合は `bash install.sh --no-service` の後に `bash start.sh` を実行します．起動中のサービスを更新する場合は先に `systemctl --user stop text-to-vrma` を実行してください．既存の設定を保持したまま `bash install.sh` を再実行できます．
-
-標準エンコーダの手動導入，pip設定に起因する障害対策，VRAMの参考実測値は[導入・起動手順](docs/fork-setup.md)を参照してください．一括インストーラによる新規環境の構築は実機未検証です．
-
-## systemdによる自動起動（Linux）
-
-通常の `bash install.sh` では自動でサービスを登録します．`--no-service` を指定した場合や手動構築した場合は，手動起動を停止してから通常ユーザで以下を実行してください（sudo不要）．
-
-```bash
-bash install-service.sh
-```
-
-実際のリポジトリの配置場所と，現在のシェルで使用しているNode.js・npmのPATHをサービス定義に設定します．サービスを登録・有効化して起動します．再実行すると定義を更新して再起動します．サービス名は `text-to-vrma.service` です．
-
-```bash
-systemctl --user status text-to-vrma
-journalctl --user -u text-to-vrma -f
-systemctl --user restart text-to-vrma
-systemctl --user stop text-to-vrma
-systemctl --user start text-to-vrma
-```
-
-ログイン前から起動し，ログアウト後も稼働させる場合は，必要に応じて以下を実行します．
-
-```bash
-sudo loginctl enable-linger "$USER"
-```
-
-APIの認証設定は従来どおりリポジトリ直下の `.env` を使用します．サービス定義にAPIキーは書き込みません．ARDYの起動環境（例：`ARDY_ROOT`，`ARDY_TEXT_ENCODER`）を変更する場合は `systemctl --user edit text-to-vrma` で次のような設定を追加し，再起動してください（通常のシェルの環境変数は自動継承されません）．
-
-```ini
-[Service]
-Environment=ARDY_TEXT_ENCODER=standard
-```
-
-アンインストールは以下で行います．ソース，モデル，`.env`，追加のsystemd設定およびlinger設定は削除しません．
-
-```bash
-bash uninstall-service.sh
-```
-
-配置場所やNode.jsのバージョンを変更した場合は，インストールスクリプトを再実行してください．systemdの実機起動は公開準備時点では未検証です．
-
-## 姿勢制約API
+### 姿勢制約API
 
 `POST /v1/motions` に `initialPose` と `targetPose` を指定できます．いずれも省略可能で，`engine: ardy` の場合に対応します．
 
@@ -128,7 +151,7 @@ const vrma = await response.arrayBuffer();
 
 Bearer認証を有効にした場合はAuthorizationヘッダも必要です．`planner: none` は外部LLMを使用しません．ボーン一覧，変換方式，対応範囲については[API仕様](docs/pose-conditioned-motion.md)を参照してください．
 
-## 動作試験
+## 7．姿勢制約の試験
 
 ```bash
 python3 tools/pose-conditioned-smoke.py
@@ -139,11 +162,11 @@ python3 tools/pose-getup-test.py
 
 元の改造版では3種類の自然な起き上がり動作と，FusionVRM v0.22.6での自動復帰（ブリッジからの復帰を含む）を実機で確認しています．公開用に整理した構成での再試験は未実施です．端点誤差がゼロでも，途中の動作の自然さや接地を保証するわけではありません．
 
-## 制限事項
+## 8．制限事項
 
 姿勢制約はARDYの通常の単発生成で使用します．ストリーミング生成と経由地の同時指定には未対応です．姿勢制約時にはループを無効化します．指・つま先・物理ボーン・ワールド座標の一致は保証しません．
 
-## 謝辞・ライセンス
+## 9．ライセンス・本家の資料
 
 Text-to-VRMAの開発者Kirakun0328氏（Kiratchi氏），NVIDIA ARDYおよび関連ライブラリ・モデルの開発者の皆様に感謝します．本家の著作権表示と[MIT License](LICENSE)を維持しています．モデルやVRoidサンプルアバターには個別の条件が適用されます．[第三者ライセンス情報](THIRD_PARTY_NOTICES.md)を参照してください．ARDYおよびテキストエンコーダのモデル重みは同梱していません．
 

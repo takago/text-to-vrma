@@ -2,7 +2,7 @@
 
 本家 [Kirakun0328/text-to-vrma](https://github.com/Kirakun0328/text-to-vrma) v1.1.10 の拡張です．本家の機能・著作権表示を残しています．姿勢条件付きAPIは [仕様](pose-conditioned-motion.md) を参照してください．
 
-## 一括インストール（推奨）
+## 1．一括インストール（推奨）
 
 ```bash
 cd ~
@@ -26,7 +26,7 @@ bash install.sh
 
 ARDYの正常な仮想環境がある場合はPyTorchを再インストールせず再利用します．環境の確認に失敗した場合は本家由来のLinuxインストーラで修復・構築します（PyTorchの変更が発生することがあります）．NF4サーバ専用ルートでは通常の巨大な標準エンコーダのマージとElectron設定の書き込みを省略します．`bitsandbytes` と `accelerate` を確認・導入します．モデルを保存する既定の場所は `~/.local/share/text-to-vrma/ardy-engine` です（`XDG_DATA_HOME` 対応）．既存環境を別パスで利用する場合は `ARDY_ROOT=/absolute/path bash install.sh` と指定できます．サービス登録時にそのパスも保存します．手動起動時にも同じ `ARDY_ROOT` を指定してください．
 
-### 動作確認
+### 1-1．動作確認
 
 ```bash
 bash check.sh
@@ -37,7 +37,7 @@ bash check.sh --generate
 
 参考実測：2026年12月の従来のNF4実機環境（RTX 5090）では，モデル常駐時のARDY PythonプロセスのVRAM使用量は6136 MiBでした．環境・モデル・生成条件により異なるため，必要VRAMの保証値ではありません．
 
-### 更新
+### 1-2．更新
 
 ```bash
 systemctl --user stop text-to-vrma
@@ -47,11 +47,11 @@ bash install.sh
 
 手動起動の場合も停止してから更新してください．再実行時に既存の `.env` とモデルキャッシュを保持します．
 
-### pipでインストールに失敗する場合
+### 1-3．pipでインストールに失敗する場合
 
 Pythonのパッケージ取得先を独自設定している環境で，依存関係が解決できない場合に限り `bash install.sh --clean-pip` を試してください．このオプションは `PIP_EXTRA_INDEX_URL` を解除し，`PIP_CONFIG_FILE=/dev/null`，`PIP_INDEX_URL=https://pypi.org/simple` を当該インストーラのプロセスだけに設定します．PyTorchのCUDA用インデックスは下位インストーラが明示します．証明書検証を無効にするものではありません．
 
-## 手動導入・標準エンコーダ（従来方式）
+## 2．手動導入・標準エンコーダ（従来方式）
 
 標準エンコーダやGUI用の本家由来のインストール経路も残しています．Node.js 22以降，npm，Python環境を用意して以下を実行します．標準エンコーダの構築では大容量のダウンロードが発生します．
 
@@ -65,7 +65,7 @@ ARDY_TEXT_ENCODER=standard bash start.sh
 
 手動でNF4に切り替える場合はARDYの仮想環境に `bitsandbytes accelerate` を導入してください．`start.sh` の既定はNF4です．`TEXT_ENCODER_DEVICE` で標準エンコーダのデバイスを変更できます（既定CPU）．標準エンコーダ経路は実機未検証です．
 
-## systemdによる自動起動（Linux）
+## 3．systemdによる自動起動（Linux）
 
 一括インストーラの既定でサービスを登録します．手動導入または `--no-service` の場合は，サーバを停止してから通常ユーザで実行してください（sudo不要）．
 
@@ -104,7 +104,7 @@ bash uninstall-service.sh
 
 配置場所やNode.jsのバージョンを変更した場合は，インストールスクリプトを再実行してください．systemdの実機起動は公開準備時点では未検証です．
 
-## 姿勢制約の試験
+## 4．姿勢制約の試験
 
 APIキーをコマンド履歴に残さないように入力する例（Bearer認証が有効な場合のみ）．
 
@@ -118,6 +118,6 @@ unset TEXT_TO_MOTION_API_TOKEN
 
 A（仰向け・目標なし），B（仰向け・立位目標），C（うつ伏せ・立位目標）のVRMAが生成されます．端点誤差だけでなく再生時の動作も確認してください．生成されたJSON・VRMAはGit管理対象外です．FusionVRM v0.22.6で利用できます．
 
-## ライセンス
+## 5．ライセンス
 
 本家のMIT LICENSEおよび THIRD_PARTY_NOTICES.md を保持しています．NF4モデルは別途取得し，モデル重みは同梱しません．[NF4モデル配布元](https://huggingface.co/voxta/Llama-3-8B-LLM2Vec-ARDY-NF4) の条件も確認してください．
