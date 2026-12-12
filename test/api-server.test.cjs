@@ -598,3 +598,34 @@ test('the local API sends Jev the English translation and can be configured to k
     assert.equal(analyzed, expected);
   }
 });
+
+test('ARDY pose constraints are forwarded and old engine cannot silently ignore them', async () => {
+  const { generateMotionWithArdy } = await import('../src/apiServer.js');
+  const { fromNormalizedPose } = await import('../src/poseConstraints.js');
+  const initialPose = fromNormalizedPose({}, .9);
+  const targetPose = fromNormalizedPose({hips:{position:[0,-.2,0]}},.9);
+  let sent;
+  const options = {initialPose,targetPose,fetchImpl:async(_url,opts)=>{
+    sent=JSON.parse(opts.body);
+    return {ok:true,json:async()=>({...structuredClone(sampleSpec),poseConstraints:{initial:true,target:true}})};
+  }};
+  const spec=await generateMotionWithArdy('stand',options);
+  assert.deepEqual(sent.initialPose,initialPose);
+  assert.deepEqual(sent.targetPose,targetPose);
+  assert.equal(spec.loop,false);
+  await assert.rejects(()=>generateMotionWithArdy('stand',{initialPose,fetchImpl:async()=>({ok:true,json:async()=>structuredClone(sampleSpec)})}),/did not confirm/);
+});
+
+test('HTTP pose constraints are limited to ARDY, validated, and passed through',async t=>{
+  const {fromNormalizedPose}=await import('../src/poseConstraints.js');
+  const initialPose=fromNormalizedPose({},.9);
+  let received;
+  const api=await startServer({apiKey:'',generateArdy:async(_p,opts)=>{received=opts;return structuredClone(sampleSpec);}});
+  t.after(api.close);
+  const send=body=>fetch(`${api.url}/v1/motions`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  assert.equal((await send({engine:'codex',prompt:'stand',initialPose})).status,400);
+  assert.equal((await send({engine:'ardy',prompt:'stand',initialPose:{}})).status,400);
+  assert.equal((await send({engine:'ardy',prompt:'stand',initialPose,waypoints:[{x:1,z:1}]})).status,400);
+  assert.equal((await send({engine:'ardy',prompt:'stand',initialPose,planner:'none'})).status,200);
+  assert.deepEqual(received.initialPose,initialPose);
+});

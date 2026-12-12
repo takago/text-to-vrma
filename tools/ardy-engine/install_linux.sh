@@ -76,7 +76,7 @@ on_error() {
   echo "エラーが発生しました (スクリプト行: ${line})。" >&2
   echo "もう一度実行すると、完了済みの手順は再利用して続きから再開します。" >&2
   echo "解決しない場合は、直前のエラー内容を添えて GitHub の Issue でお知らせください:" >&2
-  echo "  https://github.com/Kirakun0328/text-to-vrma/issues" >&2
+  echo "  https://github.com/takago/text-to-vrma/issues" >&2
   wait_exit "$code"
 }
 trap on_error ERR

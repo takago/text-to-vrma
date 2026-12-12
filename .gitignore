@@ -29,3 +29,18 @@ api-server.error.log
 # Python
 __pycache__/
 *.pyc
+
+# Local secrets and generated pose-test results
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+.venv/
+venv/
+.cache/
+getup-tests/
+pose-transition.json
+pose-transition.vrma

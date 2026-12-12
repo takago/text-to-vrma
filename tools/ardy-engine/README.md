@@ -60,7 +60,7 @@ Python 3.10+ と git が必要です。ダウンロード合計約20GBのため�
 ```
 
 - `--port` (既定 2337) / `--no-translate` (日本語英訳を無効化)
-- テキストエンコーダのデバイスは環境変数 `TEXT_ENCODER_DEVICE` (既定はアプリ起動時 `cpu`)
+- Forkでは `ARDY_TEXT_ENCODER=nf4` でCUDA向けNF4を選択できます．標準エンコーダは `TEXT_ENCODER_DEVICE` で配置先を指定できます（本Forkでは標準エンコーダの実機試験は未実施）．
 
 ## API
 
@@ -77,3 +77,5 @@ Python 3.10+ と git が必要です。ダウンロード合計約20GBのため�
 - **FuguMT** (staka/fugumt-ja-en) — CC BY-SA 4.0
 
 モデル重みはこのリポジトリに同梱せず、セットアップ時に各配布元 (Hugging Face) から取得します。
+
+姿勢条件付きの `/generate` については [拡張API仕様](../../docs/pose-conditioned-motion.md) を参照してください．

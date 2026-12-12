@@ -63,3 +63,7 @@ ARDYローカルエンジン機能は、以下のモデル・ソフトウェア�
   Copyright © Meta Platforms, Inc. All Rights Reserved."
 - **LLM2Vec** (McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp / -supervised) — MIT License
 - **FuguMT** (staka/fugumt-ja-en、日本語→英語翻訳) — CC BY-SA 4.0
+
+## Optional NF4 encoder (fork)
+
+The optional CUDA encoder loads `voxta/Llama-3-8B-LLM2Vec-ARDY-NF4` from Hugging Face. Its weights are not included. Review the publisher's model terms and the underlying Meta Llama 3 license before using or redistributing the artifact.

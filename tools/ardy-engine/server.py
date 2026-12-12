@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 from rolling_sessions import RollingSessions, SessionError, segment_frame_counts
+from pose_condition import PoseError, pose_keyframes, build_conditions, correct_endpoints, CORE_JOINTS
 
 JP_RE = re.compile(r"[぀-ヿ一-鿿]")
 TRANSLATOR_MODEL = "staka/fugumt-ja-en"
@@ -121,12 +122,42 @@ def _boot():
             if ARGS.model != 'ARDY-Core-RP-20FPS-Horizon40':
                 raise ValueError('ARDY-mini supports Core40 only')
             _pre_encoder = MiniEncoder(ARGS.mini_encoder)
+        elif os.environ.get("ARDY_TEXT_ENCODER", "standard").lower() == "nf4":
+            if not torch.cuda.is_available():
+                raise RuntimeError("NF4 text encoder requires NVIDIA CUDA; use ARDY_TEXT_ENCODER=standard otherwise")
+            from ardy.model.llm2vec import (
+                LLM2Vec,
+                LLM2VecEncoder,
+            )
+
+            # 通常の初期化処理をスキップ
+            _pre_encoder = LLM2VecEncoder.__new__(
+                LLM2VecEncoder
+            )
+
+            _pre_encoder.llm_dim = 4096
+            _pre_encoder._device = "cuda:0"
+
+            # NF4量子化済みモデルを読み込む
+            _pre_encoder.model = LLM2Vec.from_pretrained(
+                "voxta/Llama-3-8B-LLM2Vec-ARDY-NF4",
+                device_map={"": "cuda:0"},
+            )
+
+            _pre_encoder.model.model.config._name_or_path = (
+                "meta-llama/Meta-Llama-3-8B-Instruct"
+            )
+
+            _pre_encoder.model.eval()
+
+            for p in _pre_encoder.model.parameters():
+                p.requires_grad = False
+
+            print("[ARDY] NF4 text encoder loaded", flush=True)
+
         elif _enc_dev:
-            try:
-                from ardy.model.load_model import load_text_encoder
-                _pre_encoder = load_text_encoder(device=_enc_dev)
-            except (ImportError, AttributeError):
-                _pre_encoder = None  # 旧版ardy: 下の保険で移動する
+            from ardy.model.load_model import load_text_encoder
+            _pre_encoder = load_text_encoder(device=_enc_dev)
 
         BOOT["stage"] = "ardy"
         BOOT["fraction"] = max(BOOT["fraction"], 0.82)
@@ -139,8 +170,8 @@ def _boot():
             from mini_encoder import attach_mini
             attach_mini(model, _pre_encoder, ARGS.model)
 
-        # 保険: それでもエンコーダが指定と違うデバイスに居たら移し直す
-        if _enc_dev and getattr(model, "text_encoder", None) is not None:
+        # NF4 must remain on its original CUDA device; standard encoder can be relocated.
+        if not ARGS.mini_encoder and os.environ.get("ARDY_TEXT_ENCODER", "standard").lower() != "nf4" and _enc_dev and getattr(model, "text_encoder", None) is not None:
             model.text_encoder.to(_enc_dev)
             if DEVICE.startswith("cuda") and _enc_dev == "cpu":
                 torch.cuda.empty_cache()
@@ -843,10 +874,16 @@ def generate_spec(
     text: str, duration=None, seed=None, steps=None, arm_spread=None, segments_req=None,
     postprocess=True, waypoints=None, on_chunk=None, cfg=None,
     low_latency=False, cancelled=None,
-    motion_context=None, history_frames=None,
+    motion_context=None, history_frames=None, initial_pose=None, target_pose=None,
 ) -> dict:
     history_frames = _resolve_history_frames(history_frames, PATCH, HISTORY)
     arm_spread = ARGS.arm_spread if arm_spread is None else max(0.0, min(20.0, float(arm_spread)))
+    conditioned = initial_pose is not None or target_pose is not None
+    if conditioned:
+        if waypoints or on_chunk is not None:
+            raise PoseError('pose conditioning cannot be combined with waypoints or streaming yet')
+        # Arm spread would change the requested endpoint rotation.
+        arm_spread = 0.0
     steps = int(steps) if steps else NUM_BASE_STEPS
     steps = max(1, min(NUM_BASE_STEPS, steps))
     # 既定CFG 3.0: 2.0より動作のテキスト追従が安定する (実測: 歩行速度の再現性向上)
@@ -884,7 +921,10 @@ def generate_spec(
                 plan = ", ".join(f"'{en[:30]}'x{nf}f" for en, nf in segments)
                 print(f"segments: {plan}", flush=True)
             observed = cmask = None
-            if waypoints:
+            keys = pose_keyframes(initial_pose, target_pose, num_frames) if conditioned else {}
+            if keys:
+                observed, cmask = build_conditions(model, keys, num_frames, DEVICE)
+            elif waypoints:
                 observed, cmask = build_waypoint_conditions(waypoints, num_frames)
             if seed is not None:
                 seed_everything(int(seed))
@@ -892,7 +932,7 @@ def generate_spec(
             t_model = time.time()
             # 複数セグメント (経由地なし) は独立生成+縫い合わせ:
             # 履歴引き継ぎだと直前動作の慣性で新しい動作が発火しないことがあるため
-            use_stitch = len(segments) > 1 and not waypoints and on_chunk is None
+            use_stitch = len(segments) > 1 and not waypoints and on_chunk is None and not conditioned
             if use_stitch:
                 local_np, root_np, fc_np = _generate_stitched(segments, steps, cfg, history_frames=history_frames)
                 output = {
@@ -916,6 +956,13 @@ def generate_spec(
                     model.skeleton,
                 )
                 output.update(corrected)
+            if keys:
+                local, root = output["local_rot_mats"], output["root_positions"]
+                corrected_local, corrected_root = correct_endpoints(
+                    local[0].detach().cpu().numpy(), root[0].detach().cpu().numpy(), keys, FPS)
+                output["local_rot_mats"] = torch.as_tensor(corrected_local, device=local.device, dtype=local.dtype)[None]
+                output["root_positions"] = torch.as_tensor(corrected_root, device=root.device, dtype=root.dtype)[None]
+                output.pop("global_rot_mats", None)
             if "global_rot_mats" not in output:
                 glob, _, _ = fk(output["local_rot_mats"], output["root_positions"], model.skeleton)
                 output["global_rot_mats"] = glob
@@ -930,6 +977,9 @@ def generate_spec(
                 output["global_rot_mats"], output["root_positions"], FPS, english,
                 arm_spread_deg=arm_spread,
             )
+            if keys:
+                spec["poseConstraints"] = {"initial": initial_pose is not None, "target": target_pose is not None,
+                                           "method": "ardy-fullbody+endpoint-correction"}
             if original is not None:
                 spec["originalText"] = original
             if motion_context is not None:
@@ -1007,6 +1057,7 @@ class Handler(BaseHTTPRequestHandler):
                 "fps": FPS,
                 "translator": _translator_state,
                 "bodyScopeSupported": True, "rootAxesSupported": True,
+                "poseConstraintsSupported": list(model.skeleton.bone_order_names) == CORE_JOINTS,
                 "textEncoder": "ardy-mini-onnx" if ARGS.mini_encoder else "llm2vec",
             })
         elif self.path == "/progress":
@@ -1060,9 +1111,12 @@ class Handler(BaseHTTPRequestHandler):
                 segments_req, req.get("postprocess", True), req.get("waypoints"),
                 cfg=req.get("cfg"), history_frames=req.get("historyFrames"),
                 motion_context=req.get("motionContext"),
+                initial_pose=req.get("initialPose"), target_pose=req.get("targetPose"),
             )
             print(f"generated '{spec['name'][:50]}' ({spec['duration']}s) in {time.time()-t0:.1f}s", flush=True)
             self._send(200, spec)
+        except PoseError as e:
+            self._send(400, {"error": str(e)})
         except Exception as e:  # noqa: BLE001 — クライアントにエラーを返して継続
             import traceback
 
@@ -1172,6 +1226,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": "text or segments is required"})
             return
 
+        if req.get("initialPose") is not None or req.get("targetPose") is not None:
+            self._send(400, {"error": "pose conditioning is supported by /generate, not /generate-stream"})
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
         self.send_header("Access-Control-Allow-Origin", self._cors_origin())

@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { validatePose, POSE_BONES } from './poseConstraints.js';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { CodexClient } from '../electron/codex-client.cjs';
@@ -86,8 +87,12 @@ export async function generateMotionWithArdy(text, {
   waypoints = null,
   fetchImpl = fetch,
   plannerRequest,
-  motionContext,
+  motionContext, initialPose, targetPose,
 } = {}) {
+  const constrained = initialPose !== undefined || targetPose !== undefined;
+  if (initialPose !== undefined) validatePose(initialPose);
+  if (targetPose !== undefined) validatePose(targetPose);
+  if (constrained && waypoints?.length) throw new Error("pose constraints cannot be combined with waypoints yet");
   const base = String(ardyUrl).replace(/\/+$/, '');
 
   // GPT (頭) が動作分割を担当。キーが無い・失敗した場合はエンジン内蔵の翻訳に任せる
@@ -104,6 +109,8 @@ export async function generateMotionWithArdy(text, {
   const body = plan?.segments?.length
     ? { segments: plan.segments.map((s) => ({ text: s.text, duration: s.duration })) }
     : { text };
+  if (initialPose !== undefined) body.initialPose = initialPose;
+  if (targetPose !== undefined) body.targetPose = targetPose;
   const semanticContext = toMotionSemanticContext(motionContext);
   if (semanticContext) body.motionContext = semanticContext;
   if (Array.isArray(waypoints) && waypoints.length) {
@@ -144,12 +151,19 @@ export async function generateMotionWithArdy(text, {
   }
 
   const spec = await res.json();
+  if (constrained && (spec.poseConstraints?.initial !== (initialPose !== undefined) ||
+      spec.poseConstraints?.target !== (targetPose !== undefined))) {
+    const error = new Error('ARDY engine did not confirm pose constraints; update/restart the Python engine');
+    error.status = 502;
+    error.code = 'pose_constraints_unsupported';
+    throw error;
+  }
   if (semanticContext) spec.jevContext = semanticContext;
   spec.planning = { used: Boolean(plan) };
   if (plan) spec.originalText = text;
   if (plan) spec.motionPlan = {segments:plan.segments,checks:plan.checks};
   // Preserve the generated ending; forcing a standing pose can slide planted feet.
-  spec.loop = isLoopFriendly(spec, text);
+  spec.loop = constrained ? false : isLoopFriendly(spec, text);
   if (forceDur) rescaleSpec(spec, duration);
   // ARDYは表情を作らないので補う (GPTの感情判定があれば優先)
   spec.expressions = autoExpressions(spec.originalText ?? text, spec.duration, plan?.expression, plan?.segments);
@@ -228,6 +242,15 @@ function openApiDocument() {
                 planner: { type: 'string', enum: ['codex', 'openai', 'claude', 'none'], default: 'codex', description: 'ARDYの動作計画を担当。失敗時は原文でローカル生成。有料APIへ自動切替しません。' },
                 format: { type: 'string', enum: ['json', 'vrma'], default: 'json' },
                 duration: { type: 'number', exclusiveMinimum: 0, description: 'ardyのみ: 生成する長さ(秒)' },
+                ...Object.fromEntries(['initialPose', 'targetPose'].map(name => [name, {
+                  type: 'object', required: ['rotations', 'hipsOffset'], additionalProperties: false,
+                  description: 'ARDY Core27 only; canonical VRMA pose, local xyzw unit quaternions, hip offset from 0.9m rest pelvis. Non-streaming; incompatible with waypoints.',
+                  properties: {
+                    rotations: { type: 'object', required: POSE_BONES, additionalProperties: false,
+                      properties: Object.fromEntries(POSE_BONES.map(b => [b, { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' } }])) },
+                    hipsOffset: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number' } },
+                  },
+                }])),
                 waypoints: {
                   type: 'array', description: 'ardyのみ: 移動経路 (床座標)',
                   items: { type: 'object', properties: { x: { type: 'number' }, z: { type: 'number' } } },
@@ -408,6 +431,17 @@ export function createApiServer({
           apiError(res, 400, `engineは${ENGINES.join('または')}を指定してください`, 'invalid_engine', corsHeaders);
           return;
         }
+        const constrained = body.initialPose !== undefined || body.targetPose !== undefined;
+        if (constrained) {
+          try {
+            if (engine !== 'ardy' || body.waypoints?.length) throw new Error('姿勢制約はengine=ardyかつ経由地なしの場合のみ対応します');
+            if (body.initialPose !== undefined) validatePose(body.initialPose);
+            if (body.targetPose !== undefined) validatePose(body.targetPose);
+          } catch (error) {
+            apiError(res, 400, error.message, 'invalid_pose_constraints', corsHeaders);
+            return;
+          }
+        }
         // ARDYはローカルエンジンなのでキー不要 (キーがあれば動作分割に使う)
         if (engine === 'openai' && !apiKey) {
           apiError(res, 503, 'サーバーにOPENAI_API_KEYが設定されていません', 'provider_not_configured', corsHeaders);
@@ -485,6 +519,8 @@ export function createApiServer({
             model,
             duration: body.duration ?? 0,
             waypoints: body.waypoints ?? null,
+            ...(body.initialPose !== undefined ? { initialPose: body.initialPose } : {}),
+            ...(body.targetPose !== undefined ? { targetPose: body.targetPose } : {}),
             motionContext,
           });
         } else if (engine === 'codex') {
