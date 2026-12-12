@@ -71,6 +71,24 @@ curl --fail-with-body \
 
 Change the filenames to generate A or C. Results may vary. See [pose conditioning API details](docs/pose-conditioned-motion.md).
 
+### Generate and verify with Python
+
+A/B/C originated as test cases generated using `tools/pose-getup-test.py`.
+
+```bash
+python3 tools/pose-getup-test.py --token YOUR_API_TOKEN
+```
+
+The script performs the following steps:
+
+1. Define the initial and target poses in Python (no target for A).
+2. Send the JSON request to `/v1/motions` to generate motion with ARDY.
+3. Check endpoint errors in bone rotations and hips position against the requested poses.
+4. Send the motion data to `/v1/vrma` to convert it to VRMA.
+5. Save the request JSON, motion JSON, and VRMA in `getup-tests/`.
+
+Python defines the poses, calls the API, and verifies the results; ARDY generates the motion itself. The bundled JSON requests also allow generation using curl alone.
+
 ## 4. Manage the service
 
 | Action | Command |

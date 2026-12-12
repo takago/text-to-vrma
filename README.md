@@ -71,6 +71,24 @@ curl --fail-with-body \
 
 A/Cもファイル名を変更するだけで生成できます．生成結果は毎回同じとは限りません．[姿勢制約APIの詳細](docs/pose-conditioned-motion.md)．
 
+### Pythonによる生成・検証
+
+A/B/Cはもともと `tools/pose-getup-test.py` で生成した試験例です．
+
+```bash
+python3 tools/pose-getup-test.py --token YOUR_API_TOKEN
+```
+
+処理の流れは次のとおりです．
+
+1. Pythonで開始姿勢・終了姿勢を定義する（Aは終了姿勢なし）．
+2. JSONを `/v1/motions` に送信し，ARDYでモーションを生成する．
+3. 返されたモーションの開始・終了姿勢の誤差（ボーン回転・腰の位置）を検査する．
+4. モーションデータを `/v1/vrma` に送信し，VRMAへ変換する．
+5. リクエストJSON，モーションJSON，VRMAを `getup-tests/` に保存する．
+
+Pythonは姿勢の定義・API呼び出し・検証を担当し，モーション自体はARDYが生成します．同梱のJSONを使えばcurlだけでも生成できます．
+
 ## 4．サービスの操作
 
 | 操作 | コマンド |
