@@ -2,7 +2,11 @@
 
 [English](README_EN.md) | [本家のドキュメント](docs/upstream/INDEX.md)
 
-本リポジトリは，[Kirakun0328/text-to-vrma](https://github.com/Kirakun0328/text-to-vrma)（ベースバージョン 1.1.10）のForkです．NVIDIA [ARDY](https://github.com/nv-tlabs/ardy) を利用するモーション生成機能を拡張し，開始姿勢・終了姿勢を指定できるようにしています．
+本リポジトリは，[Kirakun0328氏によるText-to-VRMA](https://github.com/Kirakun0328/text-to-vrma)（ベースバージョン 1.1.10）のForkです．
+
+素晴らしいソフトウェアを開発し，オープンソースとして公開してくださったKirakun0328氏，NVIDIA ARDYの開発チーム，および関連技術の開発者の皆様に深く感謝いたします．
+
+本Forkでは，NVIDIA [ARDY](https://github.com/nv-tlabs/ardy) を利用するモーション生成機能を拡張し，開始姿勢・終了姿勢を指定できるようにしています．
 
 主な目的は，[FusionVRM](https://github.com/takago/FusionVRM) のようなアプリケーションから，現在のキャラクターの姿勢に応じたVRMAモーションをその場で生成することです．FusionVRM専用ではなく，HTTP APIを利用する他のアプリケーションからも使用できます．
 

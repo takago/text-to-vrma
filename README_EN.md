@@ -2,7 +2,11 @@
 
 [日本語](README.md) | [Upstream documentation](docs/upstream/INDEX.md)
 
-This is a fork of [Kirakun0328/text-to-vrma](https://github.com/Kirakun0328/text-to-vrma), based on version 1.1.10. It extends [NVIDIA ARDY](https://github.com/nv-tlabs/ardy) motion generation with initial and target pose conditioning for applications such as [FusionVRM](https://github.com/takago/FusionVRM). It can also be used independently through its HTTP API.
+This repository is a fork of [Text-to-VRMA by Kirakun0328](https://github.com/Kirakun0328/text-to-vrma), based on version 1.1.10.
+
+We sincerely thank Kirakun0328 for developing and open-sourcing the original project, the NVIDIA ARDY team, and the developers of the related technologies that make this work possible.
+
+This fork extends [NVIDIA ARDY](https://github.com/nv-tlabs/ardy) motion generation with initial and target pose conditioning for applications such as [FusionVRM](https://github.com/takago/FusionVRM). It can also be used independently through its HTTP API.
 
 ## Fork additions
 
