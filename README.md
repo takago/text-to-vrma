@@ -9,37 +9,45 @@
 - 開始姿勢（`initialPose`）・終了姿勢（`targetPose`）を指定したモーション生成
 - NF4量子化テキストエンコーダによるVRAM消費量の削減
 - Linuxサーバの一括インストールとsystemdによるサービス運用の自動化
+- Docker Composeによるサーバ運用
 
 [FusionVRM](https://github.com/takago/FusionVRM) などの外部アプリケーションからHTTP APIを通じて利用できます．
 
-## 1．インストール（サービスとして利用）
+## 1．インストール（Docker Compose・推奨）
 
-Linux Mint / UbuntuなどのLinux環境向けです．NVIDIAドライバとGitは事前に導入してください．通常ユーザで実行します．
+Linux，NVIDIAドライバ，NVIDIA Container Toolkit，Docker Compose 2.30以上，Gitが必要です．
 
 ```bash
 cd ~
 git clone https://github.com/takago/text-to-vrma.git
 cd text-to-vrma
-bash install.sh --host 0.0.0.0 --port 8787 --key YOUR_API_TOKEN
 ```
 
-`YOUR_API_TOKEN` は任意の十分に長いトークンに置き換えてください．`--key` を省略すると新規導入時は自動生成し，更新時は既存のトークンを維持します．指定したキーはシェル履歴等に残る場合があります．
+`.env` を作成します（トークンは自分で決めた十分に長い値に変更してください）．
 
-依存ライブラリ・モデルの導入，systemdユーザサービスの登録・起動を自動で行います．**Text-to-VRMAとARDYの両方が自動起動するため，ARDYを別途起動する必要はありません．** 初回はネット接続と十分な空き容量が必要です．
-
-```text
-クライアント → Text-to-VRMA API (:8787) → ARDY (127.0.0.1:2337)
+```ini
+HOST=0.0.0.0
+PORT=8787
+TEXT_TO_MOTION_API_TOKEN=YOUR_API_TOKEN
 ```
 
-別のPCからはサーバのIPアドレスを指定します．外部公開時の認証・接続制限・TLS等は利用者の責任で管理してください．ローカル専用なら `--host 127.0.0.1` を指定します．
+```bash
+chmod 600 .env
+docker compose up -d --build
+docker compose logs -f
+```
+
+**Text-to-VRMAとARDYが同じコンテナ内で自動起動します．** 初回は依存ライブラリとモデルを取得します．モデルとPython環境は永続ボリュームに保存されます．ARDYは内部専用（127.0.0.1:2337）です．
+
+別のPCからはサーバのIPアドレスを指定します．外部公開時の認証・接続制限・TLS等は利用者の責任で管理してください．ローカル専用なら `HOST=127.0.0.1` にします．既存のsystemd版を使っている場合は先に停止してください．Docker版はARDYのHTTP APIを主対象とし，GUI・Codex CLIは含みません．
 
 ## 2．動作確認
 
 ```bash
-bash check.sh
+docker compose ps
 ```
 
-`.env` の `TEXT_TO_MOTION_API_TOKEN` を確認し，以下の `YOUR_API_TOKEN` に設定します（実トークンは公開しないでください）．
+コンテナが `healthy` になったら，`.env` の `TEXT_TO_MOTION_API_TOKEN` を確認し，以下の `YOUR_API_TOKEN` に設定します（実トークンは公開しないでください）．
 
 ```bash
 curl --fail-with-body \
@@ -103,40 +111,29 @@ Pythonは姿勢の定義・API呼び出し・検証を担当し，モーショ�
 
 ## 4．サービスの操作
 
-| 操作 | コマンド |
-|---|---|
-| 状態確認 | `systemctl --user status text-to-vrma` |
-| ログ確認 | `journalctl --user -u text-to-vrma -f` |
-| 停止 | `systemctl --user stop text-to-vrma` |
-| 起動 | `systemctl --user start text-to-vrma` |
-| 再起動 | `systemctl --user restart text-to-vrma` |
-| 登録解除 | `bash uninstall-service.sh` |
-
-ログイン前から起動する場合は `sudo loginctl enable-linger "$USER"` を実行します．
-
-## 5．その他の利用方法
-
-その他のオプションは `bash install.sh --help` で確認できます．
-
-手動起動する場合（既存サービスは先に停止）．
-
 ```bash
-bash install.sh --no-service
-bash start.sh
+docker compose ps
+docker compose logs -f
+docker compose stop
+docker compose up -d
 ```
 
-更新する場合．
+更新する場合は `git pull --ff-only` の後，`docker compose up -d --build` を実行します．`docker compose down` で停止・削除できます（モデルキャッシュは維持）．`down -v` はモデルとPython環境も削除します．
+
+## 5．Dockerを使わない場合
+
+従来のsystemdユーザサービス方式も利用できます．Docker版と同じポートで同時起動しないでください．
 
 ```bash
-systemctl --user stop text-to-vrma
-git pull --ff-only
-bash install.sh
+bash install.sh --host 0.0.0.0 --port 8787 --key YOUR_API_TOKEN
 ```
 
-`--key` を指定しなければ既存のAPIトークンは保持します．[詳細な導入手順](docs/fork-setup.md)も参照してください．
+[詳細な導入手順](docs/fork-setup.md)を参照してください．
 
 ## 6．ライセンス・補足
 
 本家の[MITライセンス](LICENSE)を維持しています．モデルなどの個別の条件は[第三者ライセンス情報](THIRD_PARTY_NOTICES.md)を参照してください．モデル重みは同梱していません．本家由来の機能は[本家の資料](docs/upstream/INDEX.md)を参照してください．
 
 従来の改造環境ではNF4版とA/B/Cの起き上がり動作を実機確認済みです．公開用一括インストーラによる新規GPU環境での動作は未検証です．
+
+Docker版のGPU実機試験は未実施です．

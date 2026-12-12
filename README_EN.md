@@ -9,37 +9,45 @@ This fork extends the original project with the following features:
 - Motion generation conditioned on initial (`initialPose`) and target (`targetPose`) poses
 - Reduced VRAM usage through an NF4-quantized text encoder
 - Automated Linux server installation and systemd service setup
+- Docker Compose deployment
 
 External applications such as [FusionVRM](https://github.com/takago/FusionVRM) can use the HTTP API.
 
-## 1. Install as a service
+## 1. Install with Docker Compose (recommended)
 
-For Linux (e.g. Mint or Ubuntu) with a working NVIDIA driver and Git. Run as a regular user.
+Requires Linux, Git, NVIDIA drivers, NVIDIA Container Toolkit and Docker Compose 2.30 or newer.
 
 ```bash
 cd ~
 git clone https://github.com/takago/text-to-vrma.git
 cd text-to-vrma
-bash install.sh --host 0.0.0.0 --port 8787 --key YOUR_API_TOKEN
 ```
 
-Replace `YOUR_API_TOKEN` with a strong token of your choice. Omit `--key` to generate a token on a fresh install or retain the existing token on updates. Command-line tokens may remain in shell history or process arguments.
+Create `.env` with a strong token of your choice:
 
-The installer prepares dependencies and models and enables and starts the systemd user service. **Both Text-to-VRMA and ARDY start automatically; no separate ARDY startup is needed.** Initial model downloads require network access and sufficient disk space.
-
-```text
-Client → Text-to-VRMA API (:8787) → ARDY (127.0.0.1:2337)
+```ini
+HOST=0.0.0.0
+PORT=8787
+TEXT_TO_MOTION_API_TOKEN=YOUR_API_TOKEN
 ```
 
-Remote clients use the server's IP address. Users are responsible for authentication, access restrictions and TLS when exposing the service. For local-only access, use `--host 127.0.0.1`.
+```bash
+chmod 600 .env
+docker compose up -d --build
+docker compose logs -f
+```
+
+**Text-to-VRMA and ARDY start automatically in one container.** Dependencies and models are downloaded on first launch. The Python environment and model cache persist in a named volume. ARDY stays internal at 127.0.0.1:2337.
+
+Remote clients use the host's IP address. Manage authentication, access restrictions and TLS yourself; set `HOST=127.0.0.1` for local-only access. Stop any existing systemd deployment first. The Docker image targets the ARDY HTTP API and does not include the GUI or Codex CLI.
 
 ## 2. Test
 
 ```bash
-bash check.sh
+docker compose ps
 ```
 
-Replace `YOUR_API_TOKEN` with `TEXT_TO_MOTION_API_TOKEN` from `.env`. Never publish your actual token.
+Once the container is healthy, replace `YOUR_API_TOKEN` with `TEXT_TO_MOTION_API_TOKEN` from `.env`. Never publish your actual token.
 
 ```bash
 curl --fail-with-body \
@@ -101,42 +109,31 @@ The script performs the following steps:
 
 Python defines the poses, calls the API, and verifies the results; ARDY generates the motion itself. The bundled JSON requests also allow generation using curl alone.
 
-## 4. Manage the service
-
-| Action | Command |
-|---|---|
-| Status | `systemctl --user status text-to-vrma` |
-| Logs | `journalctl --user -u text-to-vrma -f` |
-| Stop | `systemctl --user stop text-to-vrma` |
-| Start | `systemctl --user start text-to-vrma` |
-| Restart | `systemctl --user restart text-to-vrma` |
-| Remove service | `bash uninstall-service.sh` |
-
-For startup before login, run `sudo loginctl enable-linger "$USER"`.
-
-## 5. Other options
-
-Run `bash install.sh --help` for all installation options.
-
-Manual startup (stop any existing service first):
+## 4. Service management
 
 ```bash
-bash install.sh --no-service
-bash start.sh
+docker compose ps
+docker compose logs -f
+docker compose stop
+docker compose up -d
 ```
 
-Update:
+Update with `git pull --ff-only` followed by `docker compose up -d --build`. Use `docker compose down` to remove the container while retaining the cache; `down -v` also deletes the models and Python environment.
+
+## 5. Native Linux installation
+
+The existing systemd user service remains available. Do not run both deployments on the same port.
 
 ```bash
-systemctl --user stop text-to-vrma
-git pull --ff-only
-bash install.sh
+bash install.sh --host 0.0.0.0 --port 8787 --key YOUR_API_TOKEN
 ```
 
-Existing API tokens are retained unless `--key` is specified. See [detailed setup](docs/fork-setup.md) for more options.
+See [native setup](docs/fork-setup.md).
 
 ## 6. License and notes
 
 The upstream [MIT license](LICENSE) is retained. See [third-party notices](THIRD_PARTY_NOTICES.md) for separate model and other terms. Model weights are not bundled. See [upstream documentation](docs/upstream/INDEX.md) for original features.
 
 NF4 and A/B/C get-up motions were tested on the original modified runtime. The automated public installer has not yet been tested on a fresh GPU environment.
+
+GPU execution of the Docker deployment has not yet been tested.

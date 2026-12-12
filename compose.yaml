@@ -1,0 +1,26 @@
+services:
+  text-to-vrma:
+    build: .
+    init: true
+    restart: unless-stopped
+    gpus: all
+    ports:
+      - "${HOST:-127.0.0.1}:${PORT:-8787}:8787"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      ARDY_URL: http://127.0.0.1:2337
+      TEXT_TO_MOTION_API_TOKEN: "${TEXT_TO_MOTION_API_TOKEN:?Set TEXT_TO_MOTION_API_TOKEN in .env}"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      JEV_ENABLED: "false"
+    volumes:
+      - ardy-data:/data
+    healthcheck:
+      test: ["CMD", "node", "/app/tools/docker-health.mjs"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5m
+    stop_grace_period: 45s
+volumes:
+  ardy-data:
