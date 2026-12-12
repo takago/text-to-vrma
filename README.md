@@ -4,7 +4,13 @@
 
 本リポジトリは，[Kirakun0328氏によるText-to-VRMA](https://github.com/Kirakun0328/text-to-vrma)（v1.1.10）のForkです．本家の開発者，NVIDIA ARDYの開発チーム，関連技術の開発者の皆様に深く感謝いたします．
 
-開始姿勢（`initialPose`）・終了姿勢（`targetPose`）の指定，NF4量子化，Linuxサーバの一括インストールに対応しています．[FusionVRM](https://github.com/takago/FusionVRM) などからHTTP APIで利用できます．
+本Forkでは，オリジナルの機能に加え，以下の拡張を行っています．
+
+- 開始姿勢（`initialPose`）・終了姿勢（`targetPose`）を指定したモーション生成
+- NF4量子化テキストエンコーダによるVRAM消費量の削減
+- Linuxサーバの一括インストールとsystemdによるサービス運用の自動化
+
+[FusionVRM](https://github.com/takago/FusionVRM) などの外部アプリケーションからHTTP APIを通じて利用できます．
 
 ## 1．インストール（サービスとして利用）
 
@@ -14,12 +20,18 @@ Linux Mint / UbuntuなどのLinux環境向けです．NVIDIAドライバとGit�
 cd ~
 git clone https://github.com/takago/text-to-vrma.git
 cd text-to-vrma
-bash install.sh
+bash install.sh --host 0.0.0.0 --port 8787 --key YOUR_API_TOKEN
 ```
 
-依存ライブラリ・モデルの導入，APIトークンの生成，systemdユーザサービスの登録・起動を自動で行います．初回はモデルの取得にネット接続と十分な空き容量が必要です．
+`YOUR_API_TOKEN` は任意の十分に長いトークンに置き換えてください．`--key` を省略すると新規導入時は自動生成し，更新時は既存のトークンを維持します．指定したキーはシェル履歴等に残る場合があります．
 
-別のPCから利用する場合は，最後の行を `bash install.sh --host 0.0.0.0` に変更します．接続先にはサーバのIPアドレスを指定し，アクセスを制限してください．信頼できないネットワークではTLSを使用してください．
+依存ライブラリ・モデルの導入，systemdユーザサービスの登録・起動を自動で行います．**Text-to-VRMAとARDYの両方が自動起動するため，ARDYを別途起動する必要はありません．** 初回はネット接続と十分な空き容量が必要です．
+
+```text
+クライアント → Text-to-VRMA API (:8787) → ARDY (127.0.0.1:2337)
+```
+
+別のPCからはサーバのIPアドレスを指定します．外部公開時の認証・接続制限・TLS等は利用者の責任で管理してください．ローカル専用なら `--host 127.0.0.1` を指定します．
 
 ## 2．動作確認
 
@@ -104,11 +116,7 @@ Pythonは姿勢の定義・API呼び出し・検証を担当し，モーショ�
 
 ## 5．その他の利用方法
 
-通信設定を指定する場合（既定：127.0.0.1 / 8787 / 2337）．
-
-```bash
-bash install.sh --host 0.0.0.0 --port 8787 --ardy_port 2337
-```
+その他のオプションは `bash install.sh --help` で確認できます．
 
 手動起動する場合（既存サービスは先に停止）．
 
@@ -125,7 +133,7 @@ git pull --ff-only
 bash install.sh
 ```
 
-既存のAPIトークンは保持します．[詳細な導入手順](docs/fork-setup.md)も参照してください．
+`--key` を指定しなければ既存のAPIトークンは保持します．[詳細な導入手順](docs/fork-setup.md)も参照してください．
 
 ## 6．ライセンス・補足
 

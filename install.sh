@@ -7,31 +7,31 @@ source tools/linux-node.sh
 service=1
 host_arg=
 port_arg=
-ardy_arg=
+key_arg=
 clean_pip=0
 usage() {
     cat <<'HELP'
-Usage: bash install.sh [--host ADDRESS] [--port PORT] [--ardy_port PORT] [--no-service] [--clean-pip]
+Usage: bash install.sh [--host ADDRESS] [--port PORT] [--key TOKEN] [--no-service] [--clean-pip]
   (default)    Install the NVIDIA CUDA/NF4 server, create a local-only .env
                if missing, enable and start the systemd user service.
   --host ADDRESS   API bind address (default 127.0.0.1).
   --port PORT      API port (default 8787).
-  --ardy_port PORT Local ARDY port (default 2337).
+  --key TOKEN      API Bearer token (random on new install if omitted).
   --no-service Install only; use bash start.sh to run manually.
   --clean-pip  Ignore local pip config and extra indexes for this run.
   -h, --help   Show this help.
-Existing .env settings are retained except explicitly supplied network options. Stop manually launched servers
+Existing .env settings are retained except explicitly supplied network options or token. Stop manually launched servers
 before installation. NVIDIA drivers must already be working.
 HELP
 }
 while (($#)); do
     case "$1" in
-        --host|--port|--ardy_port|--ardy-port)
+        --host|--port|--key)
             [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { usage >&2; exit 2; }
             case "$1" in
                 --host) host_arg=$2 ;;
                 --port) port_arg=$2 ;;
-                *) ardy_arg=$2 ;;
+                --key) key_arg=$2 ;;
             esac
             shift ;;
         --no-service) service=0 ;;
@@ -87,7 +87,7 @@ npm --version
 if [[ -L .env || ( -e .env && ! -f .env ) ]]; then
     echo '.env must be a regular file, not a symlink.' >&2; exit 1
 fi
-ports=$(node tools/server-config.mjs plan "$host_arg" "$port_arg" "$ardy_arg")
+ports=$(TEXT_TO_VRMA_INSTALL_KEY="$key_arg" node tools/server-config.mjs plan "$host_arg" "$port_arg")
 read -r api_port ardy_port <<< "$ports"
 if command -v ss >/dev/null; then
     for p in "$api_port" "$ardy_port"; do
@@ -124,7 +124,7 @@ for repo, revision in [
     print('Preparing', repo, flush=True)
     snapshot_download(repo_id=repo, revision=revision)
 PY
-node tools/server-config.mjs apply "$host_arg" "$port_arg" "$ardy_arg"
+TEXT_TO_VRMA_INSTALL_KEY="$key_arg" node tools/server-config.mjs apply "$host_arg" "$port_arg"
 
 printf '\n[5/5] Service setup\n'
 if (( service )); then

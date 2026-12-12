@@ -4,7 +4,13 @@
 
 This is a fork of [Text-to-VRMA by Kirakun0328](https://github.com/Kirakun0328/text-to-vrma), based on v1.1.10. Many thanks to the original author, the NVIDIA ARDY team, and the developers of the related technologies.
 
-This fork adds initial and target pose conditioning, NF4 text encoder support, and automated Linux server setup. Its HTTP API can be used by [FusionVRM](https://github.com/takago/FusionVRM) and other applications.
+This fork extends the original project with the following features:
+
+- Motion generation conditioned on initial (`initialPose`) and target (`targetPose`) poses
+- Reduced VRAM usage through an NF4-quantized text encoder
+- Automated Linux server installation and systemd service setup
+
+External applications such as [FusionVRM](https://github.com/takago/FusionVRM) can use the HTTP API.
 
 ## 1. Install as a service
 
@@ -14,12 +20,18 @@ For Linux (e.g. Mint or Ubuntu) with a working NVIDIA driver and Git. Run as a r
 cd ~
 git clone https://github.com/takago/text-to-vrma.git
 cd text-to-vrma
-bash install.sh
+bash install.sh --host 0.0.0.0 --port 8787 --key YOUR_API_TOKEN
 ```
 
-The installer prepares dependencies and models, creates an API token, and enables and starts the systemd user service. Initial model downloads require network access and sufficient disk space.
+Replace `YOUR_API_TOKEN` with a strong token of your choice. Omit `--key` to generate a token on a fresh install or retain the existing token on updates. Command-line tokens may remain in shell history or process arguments.
 
-For remote clients, replace the last line with `bash install.sh --host 0.0.0.0`. Use the server's IP address in client URLs, restrict access, and use TLS on untrusted networks.
+The installer prepares dependencies and models and enables and starts the systemd user service. **Both Text-to-VRMA and ARDY start automatically; no separate ARDY startup is needed.** Initial model downloads require network access and sufficient disk space.
+
+```text
+Client → Text-to-VRMA API (:8787) → ARDY (127.0.0.1:2337)
+```
+
+Remote clients use the server's IP address. Users are responsible for authentication, access restrictions and TLS when exposing the service. For local-only access, use `--host 127.0.0.1`.
 
 ## 2. Test
 
@@ -104,11 +116,7 @@ For startup before login, run `sudo loginctl enable-linger "$USER"`.
 
 ## 5. Other options
 
-Custom networking (defaults: 127.0.0.1 / 8787 / 2337):
-
-```bash
-bash install.sh --host 0.0.0.0 --port 8787 --ardy_port 2337
-```
+Run `bash install.sh --help` for all installation options.
 
 Manual startup (stop any existing service first):
 
@@ -125,7 +133,7 @@ git pull --ff-only
 bash install.sh
 ```
 
-Existing API tokens are retained. See [detailed setup](docs/fork-setup.md) for more options.
+Existing API tokens are retained unless `--key` is specified. See [detailed setup](docs/fork-setup.md) for more options.
 
 ## 6. License and notes
 
