@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 from rolling_sessions import RollingSessions, SessionError, segment_frame_counts
-from pose_condition import PoseError, pose_keyframes, build_conditions, correct_endpoints, CORE_JOINTS
+from pose_condition import PoseError, pose_keyframes, build_conditions, CORE_JOINTS
 
 JP_RE = re.compile(r"[぀-ヿ一-鿿]")
 TRANSLATOR_MODEL = "staka/fugumt-ja-en"
@@ -882,7 +882,7 @@ def generate_spec(
     if conditioned:
         if waypoints or on_chunk is not None:
             raise PoseError('pose conditioning cannot be combined with waypoints or streaming yet')
-        # Arm spread would change the requested endpoint rotation.
+        # Preserve native conditioned arm rotations during VRMA retargeting.
         arm_spread = 0.0
     steps = int(steps) if steps else NUM_BASE_STEPS
     steps = max(1, min(NUM_BASE_STEPS, steps))
@@ -956,13 +956,6 @@ def generate_spec(
                     model.skeleton,
                 )
                 output.update(corrected)
-            if keys:
-                local, root = output["local_rot_mats"], output["root_positions"]
-                corrected_local, corrected_root = correct_endpoints(
-                    local[0].detach().cpu().numpy(), root[0].detach().cpu().numpy(), keys, FPS)
-                output["local_rot_mats"] = torch.as_tensor(corrected_local, device=local.device, dtype=local.dtype)[None]
-                output["root_positions"] = torch.as_tensor(corrected_root, device=root.device, dtype=root.dtype)[None]
-                output.pop("global_rot_mats", None)
             if "global_rot_mats" not in output:
                 glob, _, _ = fk(output["local_rot_mats"], output["root_positions"], model.skeleton)
                 output["global_rot_mats"] = glob
@@ -979,7 +972,7 @@ def generate_spec(
             )
             if keys:
                 spec["poseConstraints"] = {"initial": initial_pose is not None, "target": target_pose is not None,
-                                           "method": "ardy-fullbody+endpoint-correction"}
+                                           "method": "ardy-fullbody"}
             if original is not None:
                 spec["originalText"] = original
             if motion_context is not None:

@@ -10,7 +10,7 @@ Text-to-VRMA 1.1.10 をベースにしたForkの拡張APIです．起動方法�
 python3 tools/pose-conditioned-smoke.py
 ```
 
-APIサーバの既定ポートは8787です．異なる場合は `--url http://localhost:PORT/v1` を指定します．サンプルは右腕を上げた姿勢から両腕を下ろして立つ動作を生成し，JSON・VRMAを保存します．`--initial-pose` / `--target-pose` に後述のJSONファイルを指定できます．出力は `pose-transition.json` と `pose-transition.vrma` です．
+APIサーバの既定ポートは8787です．異なる場合は `--url http://localhost:PORT/v1` を指定します．サンプルは右腕を上げた姿勢から両腕を下ろして立つ動作を生成し，JSON・VRMAを保存します．`--initial-pose` / `--target-pose` に後述のJSONファイルを指定できます．出力は `pose-transition.json` と `pose-transition.vrma` です．端点誤差は参考値として表示し，誤差だけで試験を失敗させません．制約の応答やVRMAの生成に失敗した場合はエラーになります．
 
 ## API仕様
 
@@ -40,8 +40,8 @@ curl --fail-with-body \
 
 - 既存の `retarget.py` の逆変換で Core27 のローカル回転とルート位置を求めます．未出力の中間関節・指・つま先の回転は恒等とします．
 - 固定コミット `693f74d13b3d04a0a22ce127ee79c929dd89756b` の `ardy.constraints.FullBodyConstraintSet` を利用し，モデルへ直接制約を渡します．複数セグメントの独立生成・縫い合わせは姿勢条件付き生成の場合のみ使用しません．
-- ARDYの全身制約は主として位置を拘束するため，生成・接地後処理後に端点の回転/位置残差を最大約0.35秒でフェード補正します．端点の正確さを優先するため接地補正と競合する可能性があります．通常の腕拡幅6度は姿勢指定時のみ無効化します．
-- JSONの `spec.poseConstraints` に `initial`, `target`, `method` が返ります．旧ARDYサーバが新しい入力を無視した場合はNode APIがエラーを返します．VRMAは従来どおりバイナリです．
+- ARDY標準の姿勢条件付き生成と `post_process_motion()` を使用します（標準後処理は既定で有効）．独自の端点回転・位置補正は廃止しました．指定姿勢は生成条件であり，最初・最後のフレームの回転や腰の位置の厳密な一致は保証しません．通常の腕拡幅6度は姿勢指定時のみ無効化します．
+- JSONの `spec.poseConstraints` に `initial`, `target`, `method` が返ります（`method: "ardy-fullbody"`）．旧ARDYサーバが新しい入力を無視した場合はNode APIがエラーを返します．VRMAは従来どおりバイナリです．
 - VRMの体型，指，つま先，物理ボーン，ワールド座標，動作の速度/慣性までは一致を保証しません．転倒・着席からの自然な動き，足滑り，アバターごとの見た目は実機評価が必要です．
 - FusionVRM v0.22.6 は現在姿勢を利用した自動復帰に対応しています．
 

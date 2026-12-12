@@ -8,4 +8,4 @@ These JSON files contain no credentials. See [Japanese README](../README.md) or 
 - `B.request.json`: supine to standing, 6 seconds.
 - `C.request.json`: prone to standing, 6 seconds.
 
-Pose data and prompts match `tools/pose-conditioned-smoke.py` and `tools/pose-getup-test.py`; the examples request direct binary VRMA output instead of JSON for endpoint verification. Generation results may vary. The lying poses are synthetic approximations, not measured contact poses.
+Pose data and prompts match `tools/pose-conditioned-smoke.py` and `tools/pose-getup-test.py`; the examples request direct binary VRMA output instead of JSON for endpoint-error diagnostics. Exact endpoint matches are not guaranteed. Generation results may vary. The lying poses are synthetic approximations, not measured contact poses.

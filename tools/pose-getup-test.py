@@ -27,7 +27,7 @@ def request(url,body,args):
     except HTTPError as e:
         raise RuntimeError(f'HTTP {e.code}: {e.read().decode(errors="replace")}') from e
 
-def verify(spec,p,index):
+def report_endpoint_error(spec,p,index):
     errors=[]
     for bone in BONES:
         q=quat(*spec['tracks'][bone][index]['r'])
@@ -35,7 +35,7 @@ def verify(spec,p,index):
         errors.append(math.degrees(2*math.acos(min(1,dot))))
     d=math.dist(spec['hips'][index]['p'],p['hipsOffset'])
     print(f'  endpoint {index}: max angular error {max(errors):.4f} deg, hip error {d:.6f} m',flush=True)
-    return max(errors)<=.1 and d<=.001
+    return max(errors), d
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
@@ -59,18 +59,19 @@ def main():
             spec=json.loads(request(args.url.rstrip('/')+'/motions',body,args))['spec']
             base.with_suffix('.json').write_text(json.dumps(spec,indent=2))
             print('  constraints:',spec.get('poseConstraints'),flush=True)
-            if spec.get('poseConstraints',{}).get('method')!='ardy-fullbody+endpoint-correction': raise RuntimeError('pose-conditioned engine response missing')
-            ok=verify(spec,initial,0)
-            if target: ok=verify(spec,final,-1) and ok
+            if spec.get('poseConstraints') != {'initial': True, 'target': target, 'method': 'ardy-fullbody'}:
+                raise RuntimeError('pose-conditioned engine response missing')
+            report_endpoint_error(spec,initial,0)
+            if target: report_endpoint_error(spec,final,-1)
             else:
                 print('  final hips:',spec['hips'][-1]['p'],'rotation:',spec['tracks']['hips'][-1]['r'],flush=True)
             data=request(args.url.rstrip('/')+'/vrma',spec,args)
             if data[:4]!=b'glTF': raise RuntimeError('invalid VRMA')
             base.with_suffix('.vrma').write_bytes(data)
             print('  saved:',base.with_suffix('.vrma'),flush=True)
-            if not ok: failed=True
         except Exception as e:
             print('  ERROR:',e,flush=True); failed=True
+    print("Endpoint errors are diagnostic; native ARDY does not guarantee exact matches.")
     return int(failed)
 
 if __name__=='__main__': raise SystemExit(main())

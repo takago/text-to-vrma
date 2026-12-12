@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a real ARDY transition and check the endpoints via the local API.
+"""Generate a real ARDY transition and report endpoint errors via the local API.
 Python standard library only. The existing servers must already be running.
 """
 import argparse
@@ -43,7 +43,7 @@ def xyz_quat(deg):
     return [d*b*c+a*e*f, a*e*c-d*b*f, a*b*f+d*e*c, a*b*c-d*e*f]
 
 
-def verify(spec, pose, index):
+def report_endpoint_error(spec, pose, index):
     errors = []
     for bone in BONES:
         q = xyz_quat(spec['tracks'][bone][index]['r'])
@@ -51,8 +51,7 @@ def verify(spec, pose, index):
         errors.append(math.degrees(2*math.acos(min(1,dot))))
     root_error = math.dist(spec['hips'][index]['p'],pose['hipsOffset'])
     print(f'endpoint {index}: max angular error {max(errors):.4f} deg; hip error {root_error:.6f} m')
-    if max(errors) > .1 or root_error > .001:
-        raise RuntimeError('pose endpoint mismatch')
+    return max(errors), root_error
 
 
 def main():
@@ -74,9 +73,10 @@ def main():
           'duration':args.duration,'initialPose':initial,'targetPose':target}
     result=json.loads(request(url+'/motions',body,args.timeout,args.token))
     spec=result['spec']
-    if spec.get('poseConstraints',{}).get('method') != 'ardy-fullbody+endpoint-correction':
+    if spec.get('poseConstraints') != {'initial': True, 'target': True, 'method': 'ardy-fullbody'}:
         raise RuntimeError('pose-conditioned engine response missing')
-    verify(spec,initial,0);verify(spec,target,-1)
+    report_endpoint_error(spec,initial,0);report_endpoint_error(spec,target,-1)
+    print("Endpoint errors are diagnostic; native ARDY does not guarantee exact matches.")
     Path(args.output+'.json').write_text(json.dumps(spec,ensure_ascii=False,indent=2))
     data=request(url+'/vrma',spec,args.timeout,args.token)
     if data[:4] != b'glTF': raise RuntimeError('invalid VRMA')

@@ -69,7 +69,7 @@ On success, play `test.vrma` in FusionVRM or another VRMA player. Japanese promp
 
 ## 3. Generate pose-conditioned motions
 
-`initialPose` and `targetPose` optionally specify the starting and ending poses. [Sample JSON requests](examples/) are included.
+`initialPose` and `targetPose` optionally specify the starting and ending poses. [Sample JSON requests](examples/) are included. Generation uses native ARDY conditioning and postprocessing without custom endpoint correction; exact endpoint matches are not guaranteed.
 
 | Sample | Motion |
 |---|---|
@@ -103,7 +103,7 @@ The script performs the following steps:
 
 1. Define the initial and target poses in Python (no target for A).
 2. Send the JSON request to `/v1/motions` to generate motion with ARDY.
-3. Check endpoint errors in bone rotations and hips position against the requested poses.
+3. Report endpoint errors in bone rotations and hips position against the requested poses (diagnostic only; nonzero errors do not fail the test).
 4. Send the motion data to `/v1/vrma` to convert it to VRMA.
 5. Save the request JSON, motion JSON, and VRMA in `getup-tests/`.
 

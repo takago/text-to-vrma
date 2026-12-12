@@ -67,26 +67,3 @@ def build_conditions(model, keys, count, device):
                                        global_joints_positions=positions, global_joints_rots=glob)
     return model.motion_rep.create_conditions_from_constraints_batched(
         [constraint], torch.tensor([count], device=device), to_normalize=True, device=device)
-
-
-def correct_endpoints(local, root, keys, fps):
-    """Apply a tapered residual, not a replacement animation. Native fullbody
-    pins constrain joint positions, not every rotation. Make endpoints exact
-    after postprocess, preserving the generated motion outside the short fade.
-    Inputs are [T,J,3,3], [T,3]."""
-    local, root = np.array(local, copy=True), np.array(root, copy=True)
-    count = len(root)
-    # Disjoint fades even for short clips with both endpoints pinned.
-    n = min(max(1, round(fps * .35)), max(1, count // 2))
-    for index, (desired, pos) in keys.items():
-        correction = (Rotation.from_matrix(desired) * Rotation.from_matrix(local[index]).inv()).as_rotvec()
-        delta = pos - root[index]
-        direction = 1 if index == 0 else -1
-        for step in range(n):
-            i = index + direction * step
-            u = step / n
-            w = 1 - u*u*(3-2*u)
-            local[i] = (Rotation.from_rotvec(correction*w) * Rotation.from_matrix(local[i])).as_matrix()
-            root[i] += delta*w
-        local[index], root[index] = desired, pos
-    return local, root
