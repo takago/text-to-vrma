@@ -21,21 +21,18 @@ APIサーバの既定ポートは8787です．異なる場合は `--url http://l
 - `rotations`: 下記20ボーンすべてのローカル単位クォータニオン `[x,y,z,w]`（VRMAのTポーズ基準）．欠けている任意ボーンは `[0,0,0,1]`．
 - `hipsOffset`: VRMAの基準腰高0.9mからの相対変位 `[x,y,z]`（m）．キャラクターの画面内移動やシーンの絶対位置とは分離する．座標軸は Y-up，+Z前，+X左手側．
 
-```javascript
-import { fromNormalizedPose } from './src/poseConstraints.js';
+例：同梱の `examples/B.request.json` を使用して仰向けから立位へのVRMAを生成します（リポジトリ直下で実行）．
 
-// VRM humanoid がアニメーションの最終姿勢を保持している時点で採取する．
-const h = vrm.humanoid;
-const initialPose = fromNormalizedPose(h.getNormalizedPose(), h.normalizedRestPose.hips.position[1]);
-const response = await fetch('http://127.0.0.1:8787/v1/motions', {
-  method: 'POST', headers: {'Content-Type':'application/json'},
-  body: JSON.stringify({engine:'ardy', planner:'none', use_jev:false,
-    format:'vrma', duration:4,
-    prompt:'Slowly return to a relaxed standing posture with arms at the sides.', initialPose}),
-});
-if (!response.ok) throw new Error(await response.text());
-const vrma = await response.arrayBuffer();
+```bash
+curl --fail-with-body \
+    http://127.0.0.1:8787/v1/motions \
+    -H "Authorization: Bearer YOUR_API_TOKEN" \
+    -H "Content-Type: application/json" \
+    --data-binary @examples/B.request.json \
+    -o B.vrma
 ```
+
+`YOUR_API_TOKEN` は `.env` の `TEXT_TO_MOTION_API_TOKEN` に置き換えてください．
 
 `targetPose` も同じ形式で指定できます．立ち姿をモデルに任せる場合は省略してください．20ボーンは `src/poseConstraints.js` の `POSE_BONES` で定義されています．既存の `/generate` にも同じフィールドを追加しました（`text` を指定）．`/generate-stream` と経由地の同時指定には未対応です．従来の姿勢指定なしの生成は従来どおりです．
 
