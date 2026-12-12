@@ -8,7 +8,7 @@
 cd ~
 git clone https://github.com/takago/text-to-vrma.git
 cd text-to-vrma
-bash install.sh
+bash install.sh --host 0.0.0.0 --port 8787 --key YOUR_API_TOKEN
 ```
 
 対象はNVIDIA CUDA環境でNF4版を利用するLinuxサーバです．NVIDIAドライバとGitはあらかじめ必要です．Node.js 22以降（`--use-system-ca` 対応）を再利用し，不足時には公式Node.js 22のLinuxバイナリをHTTPSで取得してSHA-256を検査し，ユーザ領域に展開します（x86_64 / aarch64のみ．ARDYのaarch64環境は未検証）．システムのNode.jsは置き換えません．OSパッケージ不足時のみsudoで導入する場合があります．Python開発ヘッダは使用するPythonのバージョンに合わせます．
