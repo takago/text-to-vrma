@@ -18,31 +18,68 @@ This fork extends [NVIDIA ARDY](https://github.com/nv-tlabs/ardy) motion generat
 
 The web UI, LLM keyframe generation, ordinary ARDY generation and VRMA export originate from upstream. See the original project for those features; not all upstream functionality has been retested in this fork.
 
-## Linux setup
+## Quick Linux installation (NVIDIA GPU / NF4)
 
-Prepare Node.js 22, npm and a Python environment. NF4 requires NVIDIA CUDA. An existing ARDY environment can be reused; fresh setup requires large model downloads.
+On Linux (e.g. Linux Mint or Ubuntu), prepare a working NVIDIA driver (`nvidia-smi`) and Git (`sudo apt install git` on Mint/Ubuntu if needed). Run as a regular user, not root. Model downloads require network access and substantial disk space.
 
 ```bash
+cd ~
 git clone https://github.com/takago/text-to-vrma.git
 cd text-to-vrma
-npm ci
-bash tools/ardy-engine/install_linux.sh
-ARDY_ROOT="${ARDY_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/text-to-vrma/ardy-engine}"
-"$ARDY_ROOT/venv/bin/python" -m pip install bitsandbytes
-cp -n .env.example .env
-chmod 600 .env
-bash start.sh
+bash install.sh
 ```
 
-The launcher defaults to NF4. Use `ARDY_TEXT_ENCODER=standard bash start.sh` for the standard encoder. Fresh installation and the standard encoder route have not been tested on hardware during public-source preparation.
+The installer prepares Node.js/npm (downloads official Node.js 22 into user storage only if needed), npm dependencies, ARDY, NF4 dependencies, model caches and API settings, then enables and starts a systemd user service. It reuses a working ARDY environment and existing caches. GPU drivers are not installed by this script.
 
-The API defaults to `http://127.0.0.1:8787/v1`. For remote access, configure `HOST` and `TEXT_TO_MOTION_API_TOKEN` in `.env`, restrict access and use TLS. Never publish `.env` or real tokens. Do not expose ARDY's internal port 2337.
+For a **new installation** intended for clients on another machine, use `bash install.sh --host 0.0.0.0 --port 8787 --ardy_port 2337` instead. The installer generates a random API token in a private `.env`; only explicitly supplied network settings are changed on existing installations. The default API URL is `http://127.0.0.1:8787/v1`. Use the server's address for LAN clients and configure the token from `.env`. Restrict access, use TLS on untrusted networks, and never expose ARDY port 2337 or publish credentials.
+
+After model loading completes:
 
 ```bash
-curl http://127.0.0.1:2337/health
+bash check.sh
+bash check.sh --generate  # English smoke test; writes test.vrma without overwriting
 ```
 
-Check `status: ok` and `poseConstraintsSupported: true`. See [setup details](docs/fork-setup.md).
+For manual operation, use `bash install.sh --no-service`, then `bash start.sh`. Stop an existing service with `systemctl --user stop text-to-vrma` before updating or reinstalling. See [setup details](docs/fork-setup.md) for manual standard-encoder setup and pip troubleshooting. The new end-to-end installer has not yet been tested on GPU hardware.
+
+## systemd user service (Linux)
+
+The default installer already registers the service. If you used `--no-service` or set up the server manually, stop any manually launched servers and run as your regular user (no sudo):
+
+```bash
+bash install-service.sh
+```
+
+The installer uses the actual checkout directory and the Node.js/npm paths from your current shell. It installs, enables and starts `text-to-vrma.service`; rerunning it updates the unit and restarts the service.
+
+```bash
+systemctl --user status text-to-vrma
+journalctl --user -u text-to-vrma -f
+systemctl --user restart text-to-vrma
+systemctl --user stop text-to-vrma
+systemctl --user start text-to-vrma
+```
+
+To start before login and keep running after logout, optionally enable lingering:
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+API credentials remain in the existing `.env` file and are not written into the unit. Shell environment variables are not automatically inherited. For ARDY startup options such as `ARDY_ROOT` or `ARDY_TEXT_ENCODER`, use `systemctl --user edit text-to-vrma`, for example:
+
+```ini
+[Service]
+Environment=ARDY_TEXT_ENCODER=standard
+```
+
+Restart after editing. To remove the installed service:
+
+```bash
+bash uninstall-service.sh
+```
+
+Source files, models, `.env`, systemd overrides and lingering settings are retained. Rerun the installer after moving the checkout or changing Node.js versions. Actual systemd startup has not yet been tested on hardware.
 
 ## Pose conditioning API
 

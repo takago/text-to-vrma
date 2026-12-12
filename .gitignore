@@ -44,3 +44,6 @@ venv/
 getup-tests/
 pose-transition.json
 pose-transition.vrma
+
+# Local installation smoke-test output
+/test.vrma

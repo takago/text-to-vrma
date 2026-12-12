@@ -1,0 +1,18 @@
+[Unit]
+Description=Text-to-VRMA and ARDY Server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=@WORKING_DIRECTORY@
+ExecStart=/bin/bash ./start.sh
+Environment=@PATH_ENVIRONMENT@
+Environment=@ARDY_ROOT_ENVIRONMENT@
+Environment=@HF_HOME_ENVIRONMENT@
+Restart=always
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

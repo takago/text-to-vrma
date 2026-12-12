@@ -20,6 +20,7 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ENGINE_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/text-to-vrma/ardy-engine"
+SERVER_NF4=0
 # Windows版と揃えた検証済みバージョン/固定リビジョン
 TORCH_VERSION="2.11.0"
 CUDA_INDEX_URL="https://download.pytorch.org/whl/cu128"
@@ -29,10 +30,11 @@ ARDY_MODEL_REVISION="abe6c43beb28c867c950acb824b9c4ef3d63fb76"
 
 usage() {
   cat <<'EOF'
-使い方: install_linux.sh [--engine-root PATH]
+使い方: install_linux.sh [--engine-root PATH] [--server-nf4]
 
 オプション:
   --engine-root PATH  エンジンのインストール先
+  --server-nf4        NF4サーバ用（標準エンコーダ構築・GUI設定書き込みを省略）
   -h, --help          このヘルプを表示
 EOF
 }
@@ -46,6 +48,10 @@ while (($# > 0)); do
       fi
       ENGINE_ROOT="$2"
       shift 2
+      ;;
+    --server-nf4)
+      SERVER_NF4=1
+      shift
       ;;
     -h|--help)
       usage
@@ -90,7 +96,11 @@ echo "=========================================="
 echo " Text-To-VRMA : ARDYエンジン セットアップ"
 echo "=========================================="
 echo "インストール先: ${ENGINE_ROOT}"
-echo "約20GBをダウンロードします。回線により30分〜1時間程度かかります。"
+if (( SERVER_NF4 )); then
+  echo "NF4サーバ向けにセットアップします。モデルのダウンロードが発生します。"
+else
+  echo "約20GBをダウンロードします。回線により30分〜1時間程度かかります。"
+fi
 echo
 
 # --- パッケージマネージャ検出 ---
@@ -194,10 +204,30 @@ if [[ -z "$PYTHON" ]] || ! python_is_supported "$PYTHON"; then
 fi
 echo "[1/5] Python: OK ($("$PYTHON" --version 2>&1))"
 
+if (( SERVER_NF4 )); then
+  if ! "$PYTHON" -c 'import pathlib,sysconfig; assert (pathlib.Path(sysconfig.get_path("include"))/"Python.h").is_file()' >/dev/null 2>&1; then
+    if [[ "$PM" == apt ]]; then
+      PY_ABI=$("$PYTHON" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
+      install_pkgs "python${PY_ABI}-dev"
+    else
+      install_pkgs "$(pkg_names pydev)"
+    fi
+  fi
+  if ! "$PYTHON" -c 'import pathlib,sysconfig; assert (pathlib.Path(sysconfig.get_path("include"))/"Python.h").is_file()' >/dev/null 2>&1; then
+    echo "Install development headers matching $PYTHON." >&2
+    exit 1
+  fi
+fi
+
 # venv モジュールが使えるか確認 (Debian/Ubuntu は python3-venv が別パッケージ)
 if ! "$PYTHON" -c 'import venv, ensurepip' >/dev/null 2>&1; then
   echo "python venv モジュールが不足しています。導入します..."
-  install_pkgs "$(pkg_names venv) $(pkg_names pydev)" || true
+  if (( SERVER_NF4 )) && [[ "$PM" == apt ]]; then
+    PY_ABI=$("$PYTHON" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
+    install_pkgs "python${PY_ABI}-venv python${PY_ABI}-dev" || true
+  else
+    install_pkgs "$(pkg_names venv) $(pkg_names pydev)" || true
+  fi
   if ! "$PYTHON" -c 'import venv, ensurepip' >/dev/null 2>&1; then
     echo "python の venv/pip モジュールを用意できませんでした。" >&2
     echo "  Debian/Ubuntu: sudo apt-get install python3-venv python3-pip" >&2
@@ -244,6 +274,11 @@ else
   echo "NVIDIA GPU: なし (CPU生成: 1回数十秒)"
 fi
 
+if (( SERVER_NF4 && ! HAS_NVIDIA )); then
+  echo "NF4 requires a working NVIDIA driver and CUDA GPU." >&2
+  exit 1
+fi
+
 # ダウンロード時の紛らわしい警告を抑制
 export HF_HUB_DISABLE_SYMLINKS_WARNING=1
 
@@ -272,6 +307,10 @@ fi
 
 # PyTorch が本当に import できるか検証。失敗時は CPU 版へ切り替えて再試行
 if ! "$VENV_PY" -c "import torch; print('torch-ok', torch.__version__)"; then
+  if (( SERVER_NF4 )); then
+    echo "CUDA PyTorch import failed; fix the GPU environment and rerun." >&2
+    exit 1
+  fi
   echo "PyTorchの動作確認に失敗しました。CPU版に切り替えて再インストールします..." >&2
   "$VENV_PY" -m pip uninstall -y torch || true
   "$VENV_PY" -m pip install --no-cache-dir "torch==$TORCH_VERSION"
@@ -280,6 +319,10 @@ if ! "$VENV_PY" -c "import torch; print('PyTorch: OK (' + torch.__version__ + ')
   echo "PyTorchを起動できませんでした。ディストリを更新し、スクリプトを再実行してください。" >&2
   echo "AVX2非対応の古いCPUでは公式PyTorchは動作しません。" >&2
   exit 1
+fi
+
+if (( SERVER_NF4 )); then
+  "$VENV_PY" -c 'import torch; assert torch.cuda.is_available(), "CUDA is unavailable"'
 fi
 
 # --- ARDY本体 (検証済みコミットに固定) ---
@@ -291,9 +334,14 @@ if [[ ! -f "$ARDY_REPO/setup.py" ]]; then
     exit 1
   fi
   "$GIT" clone https://github.com/nv-tlabs/ardy.git "$ARDY_REPO"
-  # 特定コミットへ固定 (取得できない場合は最新のまま続行)
-  "$GIT" -C "$ARDY_REPO" checkout "$ARDY_COMMIT" 2>/dev/null || \
+  # 特定コミットへ固定 (従来GUIルートは従来のフォールバックを維持)
+  if ! "$GIT" -C "$ARDY_REPO" checkout "$ARDY_COMMIT"; then
+    if (( SERVER_NF4 )); then
+      echo "Cannot check out the supported ARDY revision." >&2
+      exit 1
+    fi
     echo "警告: 固定コミットへの切り替えに失敗しました。最新版のまま続行します。" >&2
+  fi
 fi
 
 "$VENV_PY" -m pip install cmake sentencepiece --quiet
@@ -301,6 +349,16 @@ fi
   cd "$ARDY_REPO"
   "$VENV_PY" -m pip install -e .
 )
+
+# The server-only NF4 route does not construct the standard merged Llama model
+# or overwrite Electron configuration files. The wrapper installs NF4 extras
+# and downloads the NF4 and translation models.
+if (( SERVER_NF4 )); then
+  "$VENV_PY" -c 'import torch; assert torch.cuda.is_available(), "CUDA is unavailable"'
+  "$VENV_PY" -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='$ARDY_MODEL_REPO', revision='$ARDY_MODEL_REVISION')"
+  echo "ARDY NF4 server base installed."
+  exit 0
+fi
 
 # 空き容量の事前チェック (ARDYコア約7GB + Llama-3-8B約16GB + 統合済み約16GB + 作業領域)。
 # キャッシュとエンジンは同じディスク (ENGINE_ROOT) なので、その空きを見る。

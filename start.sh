@@ -4,6 +4,9 @@ set -e
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
+source tools/linux-node.sh
+use_available_node || { echo "Run bash install.sh or install Node.js 22+ with npm first." >&2; exit 1; }
+
 ARDY_ROOT="${ARDY_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/text-to-vrma/ardy-engine}"
 
 export HF_HOME="${HF_HOME:-$ARDY_ROOT/hf-cache}"
@@ -20,7 +23,8 @@ export PYTHONUNBUFFERED=1
 export NODE_OPTIONS="${NODE_OPTIONS:-} --use-system-ca"
 
 # ARDYサーバの起動
-ardy_args=(--port 2337)
+ardy_port=$(node tools/server-config.mjs ardy-port)
+ardy_args=(--port "$ardy_port")
 if [[ "$ARDY_TEXT_ENCODER" == standard && -d "$ARDY_ROOT/llm2vec-base-merged" ]]; then
     ardy_args+=(--merged-base "$ARDY_ROOT/llm2vec-base-merged")
 fi

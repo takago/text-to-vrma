@@ -2,38 +2,107 @@
 
 本家 [Kirakun0328/text-to-vrma](https://github.com/Kirakun0328/text-to-vrma) v1.1.10 の拡張です．本家の機能・著作権表示を残しています．姿勢条件付きAPIは [仕様](pose-conditioned-motion.md) を参照してください．
 
-## Linuxでのサーバ起動
-
-Node.js 22，npm，Python環境を準備してください．既存の正常動作するARDY環境がある場合は再利用できます．新規環境では本家由来のインストーラを実行します（標準エンコーダも構築するため大容量のダウンロードが発生します）．
+## 一括インストール（推奨）
 
 ```bash
+cd ~
 git clone https://github.com/takago/text-to-vrma.git
 cd text-to-vrma
+bash install.sh
+```
+
+対象はNVIDIA CUDA環境でNF4版を利用するLinuxサーバです．NVIDIAドライバとGitはあらかじめ必要です．Node.js 22以降（`--use-system-ca` 対応）を再利用し，不足時には公式Node.js 22のLinuxバイナリをHTTPSで取得してSHA-256を検査し，ユーザ領域に展開します（x86_64 / aarch64のみ．ARDYのaarch64環境は未検証）．システムのNode.jsは置き換えません．OSパッケージ不足時のみsudoで導入する場合があります．Python開発ヘッダは使用するPythonのバージョンに合わせます．
+
+| オプション | 内容 |
+|---|---|
+| なし | ローカル接続用の新規設定を作成し，systemdユーザサービスを有効化・起動 |
+| `--host ADDRESS` | API待ち受けアドレス（既定127.0.0.1） |
+| `--port PORT` | APIポート（既定8787） |
+| `--ardy_port PORT` | 内部ARDYポート（既定2337，ループバック固定） |
+| `--no-service` | インストールだけ行い，サービスを登録・起動しない |
+| `--clean-pip` | pipの個別設定・追加インデックスをこの実行に限り無効化する |
+
+組み合わせも可能です．既存の `.env` は明示指定した通信設定のみ変更し，トークン等は保持します．新規設定のトークンはランダム生成し，権限600で保存します．`nano .env` で確認・変更できます．本物のトークンをGitHubやログに載せないでください．
+
+ARDYの正常な仮想環境がある場合はPyTorchを再インストールせず再利用します．環境の確認に失敗した場合は本家由来のLinuxインストーラで修復・構築します（PyTorchの変更が発生することがあります）．NF4サーバ専用ルートでは通常の巨大な標準エンコーダのマージとElectron設定の書き込みを省略します．`bitsandbytes` と `accelerate` を確認・導入します．モデルを保存する既定の場所は `~/.local/share/text-to-vrma/ardy-engine` です（`XDG_DATA_HOME` 対応）．既存環境を別パスで利用する場合は `ARDY_ROOT=/absolute/path bash install.sh` と指定できます．サービス登録時にそのパスも保存します．手動起動時にも同じ `ARDY_ROOT` を指定してください．
+
+### 動作確認
+
+```bash
+bash check.sh
+bash check.sh --generate
+```
+
+最初のコマンドでARDYの `status: ok`，姿勢制約対応とAPIの認証付きヘルスチェックを確認します．2番目は英語プロンプトで3秒のVRMAを生成し，`test.vrma` に保存します．既存ファイルを上書きしません．日本語翻訳器の状態も表示しますが，この生成試験自体は日本語翻訳器の動作を検証しません．起動直後の読み込み中はサービスログを確認し，再度実行してください．
+
+参考実測：2026年12月の従来のNF4実機環境（RTX 5090）では，モデル常駐時のARDY PythonプロセスのVRAM使用量は6136 MiBでした．環境・モデル・生成条件により異なるため，必要VRAMの保証値ではありません．
+
+### 更新
+
+```bash
+systemctl --user stop text-to-vrma
+git pull --ff-only
+bash install.sh
+```
+
+手動起動の場合も停止してから更新してください．再実行時に既存の `.env` とモデルキャッシュを保持します．
+
+### pipでインストールに失敗する場合
+
+Pythonのパッケージ取得先を独自設定している環境で，依存関係が解決できない場合に限り `bash install.sh --clean-pip` を試してください．このオプションは `PIP_EXTRA_INDEX_URL` を解除し，`PIP_CONFIG_FILE=/dev/null`，`PIP_INDEX_URL=https://pypi.org/simple` を当該インストーラのプロセスだけに設定します．PyTorchのCUDA用インデックスは下位インストーラが明示します．証明書検証を無効にするものではありません．
+
+## 手動導入・標準エンコーダ（従来方式）
+
+標準エンコーダやGUI用の本家由来のインストール経路も残しています．Node.js 22以降，npm，Python環境を用意して以下を実行します．標準エンコーダの構築では大容量のダウンロードが発生します．
+
+```bash
 npm ci
 bash tools/ardy-engine/install_linux.sh
-```
-
-NF4を使う場合は既存ARDY仮想環境に bitsandbytes が必要です．
-
-```bash
-ARDY_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/text-to-vrma/ardy-engine"
-"$ARDY_ROOT/venv/bin/python" -m pip install bitsandbytes
-```
-
-`start.sh` はアップロードされた実機構成と同じくNF4を既定で選択します．NVIDIA CUDAが必要です．`ARDY_TEXT_ENCODER=standard bash start.sh` で標準エンコーダを選択できますが，この経路や新規インストールは本Forkの公開準備時には実機未検証です．標準エンコーダは既定でCPUを使用します．`TEXT_ENCODER_DEVICE` で変更できます．起動ディレクトリはスクリプトの位置に依存し，`ARDY_ROOT` / `HF_HOME` を環境変数で変更できます．
-
-```bash
 cp -n .env.example .env
 chmod 600 .env
-# 必要に応じて .env を編集する（公開しない）
-bash start.sh
+ARDY_TEXT_ENCODER=standard bash start.sh
 ```
 
-APIは既定で127.0.0.1:8787です．外部接続が必要な場合のみ `.env` の `HOST` と `TEXT_TO_MOTION_API_TOKEN` を設定してください．信頼できるネットワークに制限し，TLSを使用してください．ARDYの内部ポート2337は公開しないでください．
+手動でNF4に切り替える場合はARDYの仮想環境に `bitsandbytes accelerate` を導入してください．`start.sh` の既定はNF4です．`TEXT_ENCODER_DEVICE` で標準エンコーダのデバイスを変更できます（既定CPU）．標準エンコーダ経路は実機未検証です．
+
+## systemdによる自動起動（Linux）
+
+一括インストーラの既定でサービスを登録します．手動導入または `--no-service` の場合は，サーバを停止してから通常ユーザで実行してください（sudo不要）．
 
 ```bash
-curl http://127.0.0.1:2337/health
+bash install-service.sh
 ```
+
+実際のリポジトリの配置場所と，現在のシェルで使用しているNode.js・npmのPATHをサービス定義に設定します．サービスを登録・有効化して起動します．再実行すると定義を更新して再起動します．サービス名は `text-to-vrma.service` です．
+
+```bash
+systemctl --user status text-to-vrma
+journalctl --user -u text-to-vrma -f
+systemctl --user restart text-to-vrma
+systemctl --user stop text-to-vrma
+systemctl --user start text-to-vrma
+```
+
+ログイン前から起動し，ログアウト後も稼働させる場合は，必要に応じて以下を実行します．
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+APIの認証設定は従来どおりリポジトリ直下の `.env` を使用します．サービス定義にAPIキーは書き込みません．ARDYの起動環境（例：`ARDY_ROOT`，`ARDY_TEXT_ENCODER`）を変更する場合は `systemctl --user edit text-to-vrma` で次のような設定を追加し，再起動してください（通常のシェルの環境変数は自動継承されません）．
+
+```ini
+[Service]
+Environment=ARDY_TEXT_ENCODER=standard
+```
+
+アンインストールは以下で行います．ソース，モデル，`.env`，追加のsystemd設定およびlinger設定は削除しません．
+
+```bash
+bash uninstall-service.sh
+```
+
+配置場所やNode.jsのバージョンを変更した場合は，インストールスクリプトを再実行してください．systemdの実機起動は公開準備時点では未検証です．
 
 ## 姿勢制約の試験
 
