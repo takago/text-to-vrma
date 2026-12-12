@@ -1,0 +1,266 @@
+{
+  "engine": "ardy",
+  "planner": "none",
+  "format": "vrma",
+  "use_jev": false,
+  "prompt": "Slowly lower the raised right arm and stand comfortably with both arms relaxed at the sides.",
+  "duration": 4,
+  "initialPose": {
+    "rotations": {
+      "hips": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "spine": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "chest": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "upperChest": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "neck": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "head": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "leftShoulder": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "leftUpperArm": [
+        0,
+        0,
+        -0.6427876096865393,
+        0.766044443118978
+      ],
+      "leftLowerArm": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "leftHand": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "rightShoulder": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "rightUpperArm": [
+        0,
+        0,
+        -0.49999999999999994,
+        0.8660254037844387
+      ],
+      "rightLowerArm": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "rightHand": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "leftUpperLeg": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "leftLowerLeg": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "leftFoot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "rightUpperLeg": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "rightLowerLeg": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "rightFoot": [
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    "hipsOffset": [
+      0,
+      0,
+      0
+    ]
+  },
+  "targetPose": {
+    "rotations": {
+      "hips": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "spine": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "chest": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "upperChest": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "neck": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "head": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "leftShoulder": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "leftUpperArm": [
+        0,
+        0,
+        -0.6427876096865393,
+        0.766044443118978
+      ],
+      "leftLowerArm": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "leftHand": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "rightShoulder": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "rightUpperArm": [
+        0,
+        0,
+        0.6427876096865393,
+        0.766044443118978
+      ],
+      "rightLowerArm": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "rightHand": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "leftUpperLeg": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "leftLowerLeg": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "leftFoot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "rightUpperLeg": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "rightLowerLeg": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "rightFoot": [
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    "hipsOffset": [
+      0,
+      0,
+      0
+    ]
+  }
+}

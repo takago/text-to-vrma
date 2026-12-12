@@ -1,0 +1,266 @@
+{
+  "engine": "ardy",
+  "planner": "none",
+  "format": "vrma",
+  "use_jev": false,
+  "prompt": "Lying face down, push up with the hands, bring the knees and feet underneath the body, and naturally stand upright with arms relaxed at the sides.",
+  "duration": 6,
+  "initialPose": {
+    "rotations": {
+      "hips": [
+        0.7071067811865475,
+        0.0,
+        0.0,
+        0.7071067811865476
+      ],
+      "spine": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "chest": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "upperChest": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "neck": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "head": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "leftShoulder": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "leftUpperArm": [
+        0.0,
+        0.0,
+        -0.6427876096865393,
+        0.766044443118978
+      ],
+      "leftLowerArm": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "leftHand": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rightShoulder": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rightUpperArm": [
+        0.0,
+        0.0,
+        0.6427876096865393,
+        0.766044443118978
+      ],
+      "rightLowerArm": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rightHand": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "leftUpperLeg": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "leftLowerLeg": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "leftFoot": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rightUpperLeg": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rightLowerLeg": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rightFoot": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "hipsOffset": [
+      0,
+      -0.72,
+      0
+    ]
+  },
+  "targetPose": {
+    "rotations": {
+      "hips": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "spine": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "chest": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "upperChest": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "neck": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "head": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "leftShoulder": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "leftUpperArm": [
+        0.0,
+        0.0,
+        -0.6427876096865393,
+        0.766044443118978
+      ],
+      "leftLowerArm": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "leftHand": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rightShoulder": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rightUpperArm": [
+        0.0,
+        0.0,
+        0.6427876096865393,
+        0.766044443118978
+      ],
+      "rightLowerArm": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rightHand": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "leftUpperLeg": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "leftLowerLeg": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "leftFoot": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rightUpperLeg": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rightLowerLeg": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rightFoot": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "hipsOffset": [
+      0,
+      0,
+      0
+    ]
+  }
+}

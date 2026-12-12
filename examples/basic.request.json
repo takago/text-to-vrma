@@ -1,0 +1,8 @@
+{
+  "engine": "ardy",
+  "planner": "none",
+  "format": "vrma",
+  "use_jev": false,
+  "prompt": "笑いながら胸の前で腕を組む．",
+  "duration": 3
+}

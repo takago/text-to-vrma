@@ -38,7 +38,29 @@ bash check.sh --generate
 
 2行目は英語の生成試験で `test.vrma` を保存します（既存ファイルは上書きしません）．
 
-### 1-3．FusionVRMなどから接続
+### 1-3．curlでVRMAを生成する
+
+APIを直接利用する例です．`YOUR_API_TOKEN` を `.env` の `TEXT_TO_MOTION_API_TOKEN` に置き換えてください．別のPCから接続する場合やポートを変更した場合はURLも変更してください．実トークンを共有しないでください．
+
+```bash
+curl --fail-with-body \
+    http://127.0.0.1:8787/v1/motions \
+    -H "Authorization: Bearer YOUR_API_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '{
+        "prompt": "笑いながら胸の前で腕を組む．",
+        "engine": "ardy",
+        "planner": "none",
+        "format": "vrma",
+        "duration": 3,
+        "use_jev": false
+    }' \
+    -o test.vrma
+```
+
+3秒の動作を `test.vrma` に保存します（既存ファイルを上書きします）．FusionVRMなどで再生してください．日本語入力には翻訳器が必要です．HTTPエラー時には出力をVRMAとして使用しないでください．
+
+### 1-4．FusionVRMなどから接続
 
 | 設定項目 | 値 |
 |---|---|
@@ -47,7 +69,7 @@ bash check.sh --generate
 
 別のPCから接続する場合は，URLの `127.0.0.1` をサーバのIPアドレスに置き換えます．接続元を制限し，信頼できないネットワークではTLSを使用してください．ARDYの内部ポートや認証情報は公開しないでください．
 
-### 1-4．ログイン前から起動する場合（任意）
+### 1-5．ログイン前から起動する場合（任意）
 
 ```bash
 sudo loginctl enable-linger "$USER"
@@ -153,9 +175,44 @@ Bearer認証を有効にした場合はAuthorizationヘッダも必要です．`
 
 ## 7．姿勢制約の試験
 
+### 7-1．curlだけで姿勢制約付きモーションを生成する
+
+[examples/](examples/) に試験スクリプトと同じ姿勢・プロンプト・長さを指定したJSONを同梱しています．リポジトリ直下で実行してください．
+
+| JSON | 動作 | 長さ |
+|---|---|---|
+| `basic.request.json` | 腕を組む | 3秒 |
+| `arm-transition.request.json` | 右腕を下ろす（開始・終了指定） | 4秒 |
+| `A.request.json` | 仰向けから起き上がる（終了指定なし） | 6秒 |
+| `B.request.json` | 仰向けから立位へ | 6秒 |
+| `C.request.json` | うつ伏せから立位へ | 6秒 |
+
+まず右腕の試験を行い，続けてA/B/Cを生成する例です．APIトークンは非表示で入力します．
+
 ```bash
+read -rsp 'API token: ' TOKEN; echo
+mkdir -p getup-tests
+for name in arm-transition A B C; do
+    curl --fail-with-body \
+        http://127.0.0.1:8787/v1/motions \
+        -H "Authorization: Bearer $TOKEN" \
+        -H "Content-Type: application/json" \
+        --data-binary "@examples/$name.request.json" \
+        -o "getup-tests/$name.vrma" || break
+done
+unset TOKEN
+```
+
+生成結果は `getup-tests/` に保存されます（同名ファイルは上書きします）．JSONは `format: vrma` を指定しているため，直接VRMAが返ります．生成は確率的であり，過去の試験と同じ姿勢条件でも同一の動作になるとは限りません．
+
+### 7-2．Pythonで端点誤差も検査する
+
+```bash
+read -rsp 'API token: ' TEXT_TO_MOTION_API_TOKEN; echo
+export TEXT_TO_MOTION_API_TOKEN
 python3 tools/pose-conditioned-smoke.py
 python3 tools/pose-getup-test.py
+unset TEXT_TO_MOTION_API_TOKEN
 ```
 
 認証を有効にしている場合は `TEXT_TO_MOTION_API_TOKEN` を環境変数に設定してください．起き上がり試験では `getup-tests/A.vrma`（仰向け・終了姿勢なし），`B.vrma`（仰向け・立位），`C.vrma`（うつ伏せ・立位）を生成します．

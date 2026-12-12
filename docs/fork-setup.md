@@ -106,6 +106,8 @@ bash uninstall-service.sh
 
 ## 4．姿勢制約の試験
 
+[curlによる基本生成と姿勢制約付き生成](../README.md#7姿勢制約の試験)および[リクエストJSON集](../examples/)も利用できます．Python試験では端点誤差を検査します．
+
 APIキーをコマンド履歴に残さないように入力する例（Bearer認証が有効な場合のみ）．
 
 ```bash

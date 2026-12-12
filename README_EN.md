@@ -36,7 +36,29 @@ bash check.sh --generate
 
 The second command generates a VRMA using an English prompt and writes `test.vrma` without overwriting an existing file.
 
-### 1-3. Connect your client
+### 1-3. Generate VRMA with curl
+
+Replace `YOUR_API_TOKEN` with `TEXT_TO_MOTION_API_TOKEN` from `.env`. Adjust the URL for a remote host or custom port. Never share the actual token.
+
+```bash
+curl --fail-with-body \
+    http://127.0.0.1:8787/v1/motions \
+    -H "Authorization: Bearer YOUR_API_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '{
+        "prompt": "笑いながら胸の前で腕を組む．",
+        "engine": "ardy",
+        "planner": "none",
+        "format": "vrma",
+        "duration": 3,
+        "use_jev": false
+    }' \
+    -o test.vrma
+```
+
+This writes a three-second motion to `test.vrma` (overwriting it). Play it in FusionVRM or another VRMA player. Japanese input requires the translator. Do not use the output as VRMA if curl reports an HTTP error.
+
+### 1-4. Connect your client
 
 | Setting | Value |
 |---|---|
@@ -45,7 +67,7 @@ The second command generates a VRMA using an English prompt and writes `test.vrm
 
 For remote clients, replace `127.0.0.1` with the server address. Restrict access and use TLS on untrusted networks. Never expose the internal ARDY port or publish credentials.
 
-### 1-4. Start before login (optional)
+### 1-5. Start before login (optional)
 
 ```bash
 sudo loginctl enable-linger "$USER"
@@ -112,9 +134,44 @@ Use `format: vrma` for binary VRMA output or `format: json` for JSON. Use `plann
 
 ## 7. Tests and limitations
 
+### 7-1. Generate pose-conditioned motions with curl
+
+The [examples/](examples/) directory contains JSON requests matching the test scripts' poses, prompts and durations. Run from the repository root.
+
+| JSON | Motion | Duration |
+|---|---|---|
+| `basic.request.json` | Cross arms | 3 s |
+| `arm-transition.request.json` | Lower raised right arm (both endpoints) | 4 s |
+| `A.request.json` | Supine get-up (no target) | 6 s |
+| `B.request.json` | Supine to standing | 6 s |
+| `C.request.json` | Prone to standing | 6 s |
+
+Generate the arm transition and then A/B/C. Enter the API token without echoing it.
+
 ```bash
+read -rsp 'API token: ' TOKEN; echo
+mkdir -p getup-tests
+for name in arm-transition A B C; do
+    curl --fail-with-body \
+        http://127.0.0.1:8787/v1/motions \
+        -H "Authorization: Bearer $TOKEN" \
+        -H "Content-Type: application/json" \
+        --data-binary "@examples/$name.request.json" \
+        -o "getup-tests/$name.vrma" || break
+done
+unset TOKEN
+```
+
+Outputs are saved in `getup-tests/` (existing names are overwritten). The JSON requests use `format: vrma` to return binary VRMA directly. Generation is stochastic; identical constraints do not guarantee identical motion.
+
+### 7-2. Check endpoint errors with Python
+
+```bash
+read -rsp 'API token: ' TEXT_TO_MOTION_API_TOKEN; echo
+export TEXT_TO_MOTION_API_TOKEN
 python3 tools/pose-conditioned-smoke.py
 python3 tools/pose-getup-test.py
+unset TEXT_TO_MOTION_API_TOKEN
 ```
 
 If authentication is enabled, set the `TEXT_TO_MOTION_API_TOKEN` environment variable. The get-up test creates A (supine, no target), B (supine to standing), and C (prone to standing) VRMA files under `getup-tests/`.
