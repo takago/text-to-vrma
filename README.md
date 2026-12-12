@@ -122,11 +122,7 @@ docker compose up -d
 
 ## 5．Dockerを使わない場合
 
-従来のsystemdユーザサービス方式も利用できます．Docker版と同じポートで同時起動しないでください．
-
-```bash
-bash install.sh --host 0.0.0.0 --port 8787 --key YOUR_API_TOKEN
-```
+systemdユーザサービス方式も利用できます．
 
 [詳細な導入手順](docs/fork-setup.md)を参照してください．
 
