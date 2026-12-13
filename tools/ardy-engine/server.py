@@ -874,11 +874,13 @@ def generate_spec(
     text: str, duration=None, seed=None, steps=None, arm_spread=None, segments_req=None,
     postprocess=True, waypoints=None, on_chunk=None, cfg=None,
     low_latency=False, cancelled=None,
-    motion_context=None, history_frames=None, initial_pose=None, target_pose=None,
+    motion_context=None, history_frames=None, initial_pose=None, target_pose=None, continuous=None,
 ) -> dict:
     history_frames = _resolve_history_frames(history_frames, PATCH, HISTORY)
     arm_spread = ARGS.arm_spread if arm_spread is None else max(0.0, min(20.0, float(arm_spread)))
     conditioned = initial_pose is not None or target_pose is not None
+    if continuous is False and (conditioned or waypoints or on_chunk is not None):
+        raise ValueError("Independent segments cannot use pose, path or streaming constraints")
     if conditioned:
         if waypoints or on_chunk is not None:
             raise PoseError('pose conditioning cannot be combined with waypoints or streaming yet')
@@ -932,7 +934,7 @@ def generate_spec(
             t_model = time.time()
             # 複数セグメント (経由地なし) は独立生成+縫い合わせ:
             # 履歴引き継ぎだと直前動作の慣性で新しい動作が発火しないことがあるため
-            use_stitch = len(segments) > 1 and not waypoints and on_chunk is None and not conditioned
+            use_stitch = continuous is not True and len(segments) > 1 and not waypoints and on_chunk is None and not conditioned
             if use_stitch:
                 local_np, root_np, fc_np = _generate_stitched(segments, steps, cfg, history_frames=history_frames)
                 output = {
@@ -970,6 +972,8 @@ def generate_spec(
                 output["global_rot_mats"], output["root_positions"], FPS, english,
                 arm_spread_deg=arm_spread,
             )
+            if continuous is not None:
+                spec["continuous"] = continuous
             if keys:
                 spec["poseConstraints"] = {"initial": initial_pose is not None, "target": target_pose is not None,
                                            "method": "ardy-fullbody"}
@@ -1098,13 +1102,18 @@ class Handler(BaseHTTPRequestHandler):
             if not text and not segments_req:
                 self._send(400, {"error": "text or segments is required"})
                 return
+            if "continuous" in req and (not isinstance(req["continuous"], bool) or
+                    (not req["continuous"] and (req.get("waypoints") or req.get("initialPose") is not None
+                                                 or req.get("targetPose") is not None))):
+                self._send(400, {"error": "Invalid continuous mode or incompatible constraints"})
+                return
             t0 = time.time()
             spec = generate_spec(
                 text, duration, req.get("seed"), req.get("steps"), req.get("armSpread"),
                 segments_req, req.get("postprocess", True), req.get("waypoints"),
                 cfg=req.get("cfg"), history_frames=req.get("historyFrames"),
                 motion_context=req.get("motionContext"),
-                initial_pose=req.get("initialPose"), target_pose=req.get("targetPose"),
+                initial_pose=req.get("initialPose"), target_pose=req.get("targetPose"), continuous=req.get("continuous"),
             )
             print(f"generated '{spec['name'][:50]}' ({spec['duration']}s) in {time.time()-t0:.1f}s", flush=True)
             self._send(200, spec)

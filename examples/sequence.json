@@ -1,0 +1,13 @@
+{
+  "engine": "ardy",
+  "planner": "none",
+  "use_jev": false,
+  "format": "vrma",
+  "continuous": true,
+  "segments": [
+    {"text": "Walk forward at a relaxed pace.", "duration": 3},
+    {"text": "Stop walking and wave with the right hand.", "duration": 3},
+    {"text": "Lower the hand and bow politely.", "duration": 2},
+    {"text": "Straighten up and stand still.", "duration": 2}
+  ]
+}

@@ -67,6 +67,64 @@ curl --fail-with-body \
 
 成功したら `test.vrma` をFusionVRMなどで再生します．日本語入力には翻訳器が必要です．
 
+### 複数の動作を1本のVRMAにまとめる
+
+Node.jsとPythonの両方を更新して再起動してください．以下の例では，前進（3秒），立ち止まって右手を振る（3秒），お辞儀（2秒），直立（2秒）を合計10秒のVRMAにまとめます．`YOUR_API_TOKEN` はお使いのトークンに置き換えてください．
+
+#### 生成履歴を引き継ぐ（推奨）
+
+```bash
+curl --fail-with-body \
+    http://127.0.0.1:8787/v1/motions \
+    -H "Authorization: Bearer YOUR_API_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '{
+        "engine": "ardy",
+        "planner": "none",
+        "format": "vrma",
+        "use_jev": false,
+        "continuous": true,
+        "segments": [
+            {"text": "Walk forward", "duration": 3},
+            {"text": "Stop and wave the right hand", "duration": 3},
+            {"text": "Bow politely", "duration": 2},
+            {"text": "Stand upright", "duration": 2}
+        ]
+    }' \
+    -o sequence-true.vrma
+```
+
+#### 各動作を独立生成して接続する（比較用）
+
+```bash
+curl --fail-with-body \
+    http://127.0.0.1:8787/v1/motions \
+    -H "Authorization: Bearer YOUR_API_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '{
+        "engine": "ardy",
+        "planner": "none",
+        "format": "vrma",
+        "use_jev": false,
+        "continuous": false,
+        "segments": [
+            {"text": "Walk forward", "duration": 3},
+            {"text": "Stop and wave the right hand", "duration": 3},
+            {"text": "Bow politely", "duration": 2},
+            {"text": "Stand upright", "duration": 2}
+        ]
+    }' \
+    -o sequence-false.vrma
+```
+
+FusionVRMなどで `sequence-true.vrma` と `sequence-false.vrma` を再生し，歩行から停止への移り方や，手を振った後のお辞儀を比較してください．
+
+- `continuous: true` は生成履歴を引き継ぎ，区間ごとに指示を切り替えます．直前の動きが残ることがあります．
+- `false` は各区間を独立生成して接続します．姿勢制約や経由地と併用する場合はtrueまたは未指定にしてください．
+- 省略時は従来の自動選択です．通常の複数区間では独立生成します．
+- `segments` はARDY専用です．1～12件の各要素に `text` と秒数 `duration`（0.2秒以上）を指定します．合計は区切りの空白を含め4000文字，3600秒までです．生成時間はモデルのフレーム単位に丸められます．
+- `segments` があれば動作分割用LLMを呼びません．`prompt` は省略可能で，併記すると表情などの補助情報に使います．全体の `duration` を指定すると各区間の時間を比例配分します．
+
 ## 3．姿勢制約付きモーションの生成
 
 `initialPose` は開始姿勢，`targetPose` は終了姿勢を指定します（どちらも省略可能）．[サンプルJSON](examples/) を同梱しています．ARDY標準の条件付き生成と後処理を使用し，独自の端点補正は行いません．指定姿勢との厳密な一致は保証されません．

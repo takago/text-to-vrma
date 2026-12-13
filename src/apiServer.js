@@ -86,7 +86,7 @@ export async function generateMotionWithArdy(text, {
   duration = 0,
   waypoints = null,
   fetchImpl = fetch,
-  plannerRequest,
+  plannerRequest, segments, continuous,
   motionContext, initialPose, targetPose,
 } = {}) {
   const constrained = initialPose !== undefined || targetPose !== undefined;
@@ -97,7 +97,7 @@ export async function generateMotionWithArdy(text, {
 
   // GPT (頭) が動作分割を担当。キーが無い・失敗した場合はエンジン内蔵の翻訳に任せる
   let plan = null;
-  if (apiKey || plannerRequest) {
+  if (!segments && (apiKey || plannerRequest)) {
     try {
       plan = await planArdySegments(text, apiKey, model, plannerRequest ? { request: plannerRequest, verify: false, motionContext } : { motionContext });
     } catch (error) {
@@ -106,9 +106,10 @@ export async function generateMotionWithArdy(text, {
     }
   }
 
-  const body = plan?.segments?.length
+  const body = segments ? { segments } : plan?.segments?.length
     ? { segments: plan.segments.map((s) => ({ text: s.text, duration: s.duration })) }
     : { text };
+  if (continuous !== undefined) body.continuous = continuous;
   if (initialPose !== undefined) body.initialPose = initialPose;
   if (targetPose !== undefined) body.targetPose = targetPose;
   const semanticContext = toMotionSemanticContext(motionContext);
@@ -151,6 +152,11 @@ export async function generateMotionWithArdy(text, {
   }
 
   const spec = await res.json();
+  if (continuous !== undefined && spec.continuous !== continuous) {
+    throw Object.assign(new Error('ARDY did not confirm continuous mode. Update and restart the engine.'),
+      { status: 502, code: 'ardy_mode_unsupported' });
+  }
+  if (segments) spec.motionPlan = { segments: body.segments };
   if (constrained && (spec.poseConstraints?.initial !== (initialPose !== undefined) ||
       spec.poseConstraints?.target !== (targetPose !== undefined))) {
     const error = new Error('ARDY engine did not confirm pose constraints; update/restart the Python engine');
@@ -163,7 +169,7 @@ export async function generateMotionWithArdy(text, {
   if (plan) spec.originalText = text;
   if (plan) spec.motionPlan = {segments:plan.segments,checks:plan.checks};
   // Preserve the generated ending; forcing a standing pose can slide planted feet.
-  spec.loop = constrained ? false : isLoopFriendly(spec, text);
+  spec.loop = constrained || segments?.length > 1 ? false : isLoopFriendly(spec, text);
   if (forceDur) rescaleSpec(spec, duration);
   // ARDYは表情を作らないので補う (GPTの感情判定があれば優先)
   spec.expressions = autoExpressions(spec.originalText ?? text, spec.duration, plan?.expression, plan?.segments);
@@ -229,9 +235,15 @@ function openApiDocument() {
           requestBody: {
             required: true,
             content: { 'application/json': { schema: {
-              type: 'object', required: ['prompt'],
+              type: 'object', anyOf: [{ required: ['prompt'] }, { required: ['engine', 'segments'], properties: { engine: { enum: ['ardy'] } } }],
               properties: {
                 prompt: { type: 'string', maxLength: 4000 },
+                continuous: { type: 'boolean', description: 'ARDY history carry-over. Omit for automatic selection.' },
+                segments: { type: 'array', minItems: 1, maxItems: 12, items: {
+                  type: 'object', required: ['text', 'duration'], properties: {
+                    text: { type: 'string', minLength: 1 }, duration: { type: 'number', minimum: 0.2, maximum: 3600 },
+                  },
+                } },
                 engine: {
                   type: 'string', enum: ENGINES, default: 'openai',
                   description: 'codex: ChatGPTログインのサブスク枠 / openai・claude: APIキーが必要 / ardy: ローカルARDYエンジン',
@@ -442,6 +454,25 @@ export function createApiServer({
             return;
           }
         }
+        const { segments, continuous } = body;
+        if (continuous !== undefined && (engine !== 'ardy' || typeof continuous !== 'boolean'
+            || (!continuous && (constrained || body.waypoints?.length)))) {
+          return apiError(res, 400, 'continuousはARDY専用の真偽値です．姿勢や経由地指定時はfalseにできません．', 'invalid_continuous', corsHeaders);
+        }
+        let actions;
+        if (segments !== undefined) {
+          if (engine !== 'ardy' || !Array.isArray(segments) || !segments.length || segments.length > 12
+              || segments.some(s => typeof s?.text !== 'string' || !s.text.trim()
+                || !Number.isFinite(s.duration) || s.duration < 0.2 || s.duration > 3600)) {
+            return apiError(res, 400, 'ARDYのsegmentsにはtextと0.2秒以上のdurationを1～12件指定してください．', 'invalid_segments', corsHeaders);
+          }
+          actions = segments.map(s => ({ text: s.text.trim(), duration: s.duration }));
+          const total = actions.reduce((sum, s) => sum + s.duration, 0);
+          if (total > 3600 || actions.map(s => s.text).join(' ').length > 4000
+              || body.duration > 3600 || actions.some(s => s.duration * (body.duration ?? total) < 0.2 * total)) {
+            return apiError(res, 400, '合計4000文字，3600秒以内，按分後も各0.2秒以上にしてください．', 'invalid_segments', corsHeaders);
+          }
+        }
         // ARDYはローカルエンジンなのでキー不要 (キーがあれば動作分割に使う)
         if (engine === 'openai' && !apiKey) {
           apiError(res, 503, 'サーバーにOPENAI_API_KEYが設定されていません', 'provider_not_configured', corsHeaders);
@@ -451,7 +482,7 @@ export function createApiServer({
           apiError(res, 503, 'サーバーにANTHROPIC_API_KEYが設定されていません', 'provider_not_configured', corsHeaders);
           return;
         }
-        const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+        const prompt = (typeof body.prompt === 'string' ? body.prompt.trim() : '') || actions?.map(s => s.text).join(' ') || '';
         if (!prompt || prompt.length > 4000) {
           apiError(res, 400, 'promptは1〜4000文字で指定してください', 'invalid_prompt', corsHeaders);
           return;
@@ -511,8 +542,9 @@ export function createApiServer({
         }
         let spec;
         if (engine === 'ardy') {
-          const planner = body.planner ?? 'codex';
+          const planner = actions ? 'none' : body.planner ?? 'codex';
           spec = await generateArdy(prompt, {
+            segments: actions, continuous,
             ardyUrl,
             apiKey: planner === 'openai' ? apiKey : planner === 'claude' ? claudeApiKey : '',
             ...(planner === 'codex' ? { plannerRequest: codexRequest } : planner === 'claude' && claudeApiKey ? { plannerRequest: callClaude } : {}),

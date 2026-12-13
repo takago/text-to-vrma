@@ -129,6 +129,16 @@ class PoseTests(unittest.TestCase):
                   model=types.SimpleNamespace(skeleton=None,motion_rep=types.SimpleNamespace(inverse=inverse)),
                   fk=fk,to_numpy=lambda o:{k:v.numpy() for k,v in o.items()},spec_from_arrays=spec_from_arrays)
         exec(compile(ast.Module(body=[fn],type_ignores=[]),'server.py','exec'),ns)
+        def stitch(*args, **kwargs):
+            calls.append(('stitch',))
+            return native_local[0].numpy(), native_root[0].numpy(), np.zeros((40, 4))
+
+        ns['_generate_stitched'] = stitch
+        for mode in (True, False, None):
+            calls.clear()
+            result = ns['generate_spec']('test', continuous=mode, postprocess=False)
+            self.assertEqual(calls[0][0], 'generate' if mode else 'stitch')
+            self.assertIs(result.get('continuous'), mode)
         for initial, target, frames in [(pose((0,-.3,0)), pose(), [0,39]),
                                         (pose((0,-.3,0)), None, [0]),
                                         (None, pose(), [39])]:

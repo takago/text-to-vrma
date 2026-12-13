@@ -629,3 +629,35 @@ test('HTTP pose constraints are limited to ARDY, validated, and passed through',
   assert.equal((await send({engine:'ardy',prompt:'stand',initialPose,planner:'none'})).status,200);
   assert.deepEqual(received.initialPose,initialPose);
 });
+
+test('ARDY authored sequences bypass planning and return a single VRMA', async t => {
+  const { generateMotionWithArdy } = await import('../src/apiServer.js');
+  let sent;
+  const api = await startServer({generateArdy: (text, options) =>
+    generateMotionWithArdy(text, {...options, fetchImpl: async (_, init) => {
+      sent = JSON.parse(init.body);
+      return Response.json({...sampleSpec, continuous: sent.continuous});
+    }})});
+  t.after(api.close);
+  const segments = [{text:'walk',duration:2},{text:'bow',duration:1}];
+  const send = extra => fetch(api.url+'/v1/motions', {method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({engine:'ardy',segments,use_jev:false,...extra})});
+  for (const continuous of [true,false,undefined]) {
+    const res = await send({continuous,format:'vrma'});
+    assert.equal(res.status,200);
+    assert.equal(Buffer.from(await res.arrayBuffer()).toString('ascii',0,4),'glTF');
+    assert.deepEqual(sent.segments,segments);
+    assert.equal(sent.continuous,continuous);
+  }
+  const result = await (await send({duration:6})).json();
+  assert.deepEqual(sent.segments.map(s=>s.duration),[4,2]);
+  assert.equal(result.model,null);
+  for (const invalid of [{segments:[]},{segments:Array(13).fill(segments[0])},
+    {segments:[{text:' ',duration:2}]},{segments:[{text:'a',duration:-1}]},
+    {continuous:'true'},{continuous:false,waypoints:[{x:1,z:1}]},{engine:'codex'}]) {
+    assert.equal((await send(invalid)).status,400);
+  }
+  await assert.rejects(generateMotionWithArdy('walk', {segments, continuous:true,
+    fetchImpl:async()=>Response.json(sampleSpec)}), {code:'ardy_mode_unsupported'});
+});

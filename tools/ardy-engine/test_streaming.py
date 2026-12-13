@@ -37,6 +37,14 @@ class StreamingTests(unittest.TestCase):
         exec(compile(ast.Module(body=functions, type_ignores=[]), "server.py", "exec"), namespace)
         self.generate = namespace["_generate_motion_streaming"]
 
+    def test_sequence_history_crosses_short_segment_boundaries(self):
+        result = self.generate([("walk", 20), ("wave", 12), ("bow", 16)], 8)
+        self.assertEqual(self.encodes, ["walk", "wave", "bow"])
+        self.assertEqual(result.shape[1], 48)
+        for call, boundary in zip(self.calls[1:], [20, 32]):
+            history = call["init_history_sequence"]
+            self.assertTrue(torch.equal(history, result[:, boundary - 8:boundary]))
+
     def test_history_override_preserves_prefix_and_requested_context(self):
         for frames in [4, 8, 20, 40, 80]:
             with self.subTest(frames=frames):
