@@ -14,6 +14,12 @@
 
 [FusionVRM](https://github.com/takago/FusionVRM) などの外部アプリケーションからHTTP APIを通じて利用できます．
 
+### 複数GPUでの動作
+
+LinuxとDockerでは，LLM2Vecに明示したデバイスを推論時にも使います．NF4版はコンテナ内の `cuda:0` に読み込みます．複数GPUが見えていても，文章を処理するたびに別のGPUへモデルを移すことはありません．デバイス未指定の呼び出しはARDYの既定動作を維持します．
+
+Linuxインストール時と `start.sh` 実行時に，ARDYの作業コピー内の `ardy/model/llm2vec/llm2vec.py` を更新します．既存のDockerボリュームはそのまま使えます．対応するソースはARDYのコミット `693f74d` のものです．内容が異なる場合は上書きせず停止します．独自に編集した場合は差分を確認してください．
+
 ## 1．インストール（Docker Compose・推奨）
 
 Linux，NVIDIAドライバ，NVIDIA Container Toolkit，Docker Compose 2.30以上，Gitが必要です．

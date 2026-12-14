@@ -22,6 +22,11 @@ fi
 export PYTHONUNBUFFERED=1
 export NODE_OPTIONS="${NODE_OPTIONS:-} --use-system-ca"
 
+# Also upgrade existing editable ARDY installs on persistent Docker volumes.
+if [[ -z "${ARDY_MINI_ENCODER:-}" ]]; then
+    "$ARDY_ROOT/venv/bin/python" tools/ardy-engine/pin_llm2vec.py "$ARDY_ROOT"
+fi
+
 # ARDYサーバの起動
 ardy_port=$(node tools/server-config.mjs ardy-port)
 ardy_args=(--port "$ardy_port")

@@ -344,6 +344,7 @@ if [[ ! -f "$ARDY_REPO/setup.py" ]]; then
   fi
 fi
 
+"$VENV_PY" "$SCRIPT_DIR/pin_llm2vec.py" "$ENGINE_ROOT"
 "$VENV_PY" -m pip install cmake sentencepiece --quiet
 (
   cd "$ARDY_REPO"
