@@ -1,0 +1,29 @@
+services:
+  text-to-vrma:
+    build: .
+    init: true
+    restart: unless-stopped
+    gpus: all
+    networks: [motion-backends]
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      ARDY_URL: http://127.0.0.1:2337
+      MOTION_INTERNAL: "1"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      JEV_ENABLED: "false"
+    volumes:
+      - ardy-data:/data
+    healthcheck:
+      test: ["CMD", "node", "/app/tools/docker-health.mjs"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5m
+    stop_grace_period: 45s
+volumes:
+  ardy-data:
+networks:
+  motion-backends:
+    external: true
+    name: "${MOTION_NETWORK:-motion-backends}"

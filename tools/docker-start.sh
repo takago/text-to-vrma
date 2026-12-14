@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 cd /app
-: "${TEXT_TO_MOTION_API_TOKEN:?API token required}"
-[[ "$TEXT_TO_MOTION_API_TOKEN" =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || { echo 'Invalid Bearer token format' >&2; exit 2; }
+if [[ "${MOTION_INTERNAL:-0}" == 1 ]]; then
+    [[ -z "${TEXT_TO_MOTION_API_TOKEN:-}" ]] || { echo 'Internal mode conflicts with API token' >&2; exit 2; }
+    echo 'Internal API without authentication. Do not publish this port.' >&2
+else
+    : "${TEXT_TO_MOTION_API_TOKEN:?API token required}"
+    [[ "$TEXT_TO_MOTION_API_TOKEN" =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || { echo 'Invalid Bearer token format' >&2; exit 2; }
+fi
 nvidia-smi >/dev/null || { echo 'NVIDIA GPU unavailable; check NVIDIA Container Toolkit.' >&2; exit 1; }
 py="$ARDY_ROOT/venv/bin/python"
 marker="$ARDY_ROOT/.docker-nf4-ready-v1"

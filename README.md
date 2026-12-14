@@ -236,3 +236,36 @@ curl -N --fail-with-body http://127.0.0.1:8787/v1/motions \
 2. `chunk` の `index` と `startFrame` は0から始まります．各キーの `t` は先頭からの秒数です．`tracks[bone]` の `r` は局所XYZオイラー角（度），`hips` の `p` は基準位置（0，0.9，0）からの変位（m）です．Horizon 40では通常40フレームで，区間境界と末尾では短くなります．
 3. `final` に `elapsed_ms` と，`format:vrma` なら `vrma_base64`，`format:json` なら `spec` が入ります．完成版には後処理や表情が反映されるため，途中の動作と差が生じます．
 4. 配信開始後の失敗は `error` イベントで通知します．finalのない切断も失敗です．クライアント切断時には上流通信を中止し，ARDYは次の中断チェックで処理を停止します．実行中のGPU計算が即座に止まる保証はありません．
+
+## Motion-API向けの内部接続
+
+単独運用と内部運用のどちらかを選びます．通常の `compose.yaml` は従来どおりキー必須です．内部用の `compose.internal.yaml` は単独で指定してください．通常版と重ねるとポート公開の設定が残るため，併用しないでください．
+
+内部用は `MOTION_INTERNAL=1` を明示し，ポートをホストに公開しません．キーを同時に渡すと起動を拒否します．Origin付きのブラウザー要求も拒否します．接続時のHostには以下のサービス名を使用してください．
+
+| サービス | アドレス | API |
+|---|---|---|
+| 生成 | `http://text-to-vrma:8787` | `POST /v1/motions`（JSON入力，VRMAまたはNDJSON出力） |
+| 認識 | `http://vrma-to-text:28002` | `POST /v1/motions/describe`（multipart入力，JSON出力），`POST /v1/motions/stream`（SSE出力） |
+| 連続認識 | `ws://vrma-to-text:28002` | `/v1/motions/realtime`（独立したVRMAを時系列で送信） |
+
+`GET /health` は両サービスで使用できます．生成のNDJSONの途中データはVRMAではありません．完成したバイナリを渡すには `format=vrma` と `stream=false` を指定します．
+
+### 起動
+
+同じDockerホスト上で，管理下のサービスだけを接続する専用ブリッジを一度作成します．
+
+```bash
+docker network create motion-backends
+```
+
+既定のネットワーク名は `MOTION_NETWORK` で両サービス共通に変更できます．Composeの `external: true` は作成済みネットワークを共有する指定です．初回モデル取得のため外向き通信は許可されます．同じネットワークのコンテナやDockerホストからはキーなしで利用できるため，信頼できないサービスを接続しないでください．別ホスト経由の利用には通常版と認証を使ってください．
+
+このリポジトリ直下で実行します．NVIDIA GPUとNVIDIA Container Toolkitが必要です．
+
+```bash
+docker compose -f compose.internal.yaml up -d --build --wait --wait-timeout 1800
+docker compose -f compose.internal.yaml exec text-to-vrma node tools/docker-health.mjs
+```
+
+停止は `docker compose -f compose.internal.yaml down` です．モデルを保持する場合は `-v` を付けないでください．両サービスの起動後は認識側の `check_backends.py` で結合テストを実行できます．

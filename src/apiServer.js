@@ -328,6 +328,7 @@ export function createApiServer({
   apiKey = process.env.OPENAI_API_KEY || '',
   claudeApiKey = process.env.ANTHROPIC_API_KEY || '',
   apiToken = process.env.TEXT_TO_MOTION_API_TOKEN || '',
+  internal = process.env.MOTION_INTERNAL === '1',
   apiBase = process.env.OPENAI_BASE_URL || '',
   defaultModel = process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
   // 旧世代のモデルが環境変数に残っていても使わない
@@ -351,6 +352,7 @@ export function createApiServer({
   jevTranslate = process.env.JEV_TRANSLATE !== '0',
   translateForJev = englishForJev,
 } = {}) {
+  if (internal && apiToken) throw new Error('Do not combine MOTION_INTERNAL=1 and an API token');
   setApiBase(apiBase);
 
   return createServer(async (req, res) => {
@@ -374,8 +376,12 @@ export function createApiServer({
     // 認証がその役目を負うのでスキップする
     if (!apiToken) {
       const hostname = String(req.headers.host || '').replace(/:\d+$/, '').toLowerCase();
-      if (!LOOPBACK_HOSTS.includes(hostname)) {
-        apiError(res, 403, 'ループバック以外のHostヘッダーは受け付けません', 'invalid_host', corsHeaders);
+      if (internal && req.headers.origin) {
+        apiError(res, 403, 'Browser origin not allowed', 'forbidden_origin', corsHeaders);
+        return;
+      }
+      if (!LOOPBACK_HOSTS.includes(hostname) && !(internal && hostname === 'text-to-vrma')) {
+        apiError(res, 403, '許可されていないHostヘッダーです', 'invalid_host', corsHeaders);
         return;
       }
     }
@@ -694,7 +700,8 @@ export function startApiServer({
   ...options
 } = {}) {
   const token = options.apiToken ?? process.env.TEXT_TO_MOTION_API_TOKEN ?? '';
-  if (!['127.0.0.1', 'localhost', '::1'].includes(host) && !token) {
+  const internal = options.internal ?? (process.env.MOTION_INTERNAL === '1');
+  if (!['127.0.0.1', 'localhost', '::1'].includes(host) && !token && !internal) {
     throw new Error('外部公開時はTEXT_TO_MOTION_API_TOKENを設定してください');
   }
   if (!Number.isInteger(port) || port < 0 || port > 65535) {

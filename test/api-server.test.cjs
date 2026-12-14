@@ -736,3 +736,19 @@ test('conditioned streams confirm endpoints before playback, including target-on
   omit=true;
   assert.equal((await send({initialPose:pose})).status,502);
 });
+
+test('internal mode allows the service name but rejects browser origins and unrelated hosts', async t => {
+  const api = await startServer({internal:true, apiToken:''});
+  t.after(api.close);
+  const get = headers => rawRequest(api.url, '/health', headers);
+  assert.equal((await get({Host:'text-to-vrma:8787'})).status, 200);
+  assert.equal((await get({Host:'evil.example'})).status, 403);
+  assert.equal((await get({Host:'text-to-vrma',Origin:'http://localhost'})).status, 403);
+  await assert.rejects(startServer({internal:true, apiToken:'conflict'}), /MOTION_INTERNAL/);
+});
+
+test('normal keyless mode rejects internal service names', async t => {
+  const api = await startServer({internal:false,apiToken:''});
+  t.after(api.close);
+  assert.equal((await rawRequest(api.url,'/health',{Host:'text-to-vrma:8787'})).status,403);
+});
