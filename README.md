@@ -10,6 +10,7 @@
 - NF4量子化テキストエンコーダによるVRAM消費量の削減
 - Linuxサーバの一括インストールとsystemdによるサービス運用の自動化
 - Docker Composeによるサーバ運用
+- [ARDYの高速化と逐次配信](#ardyの高速化と逐次配信)
 
 [FusionVRM](https://github.com/takago/FusionVRM) などの外部アプリケーションからHTTP APIを通じて利用できます．
 
@@ -191,3 +192,47 @@ systemdユーザサービス方式も利用できます．
 従来の改造環境ではNF4版とA/B/Cの起き上がり動作を実機確認済みです．公開用一括インストーラによる新規GPU環境での動作は未検証です．
 
 Docker版のGPU実機試験は未実施です．
+
+## ARDYの高速化と逐次配信
+
+`POST /v1/motions` のARDY専用設定です．省略時は従来の一括応答を維持します．
+
+| 項目 | 既定値 | 動作 |
+|---|---|---|
+| `steps` | モデル既定の10 | 1〜10の整数．まず4と10を比較してください． |
+| `seed` | 未指定 | 0〜4294967295の整数．比較時に固定します． |
+| `low_latency` | false | 制約なし，または開始姿勢のみの場合に先読みを省略します．終了姿勢や経由地があれば先読みを保持します． |
+| `stream` | false | trueでNDJSONを逐次配信します．`initialPose` と `targetPose` は単独でも同時でも使用できます．`continuous:false` と逐次配信，または姿勢指定と経由地の併用はHTTP 400です． |
+
+### 計測と保存
+
+トークンを設定したシェルで実行します．最初のchunkまでの時間とfinalまでの時間を分けて比較できます．初回のモデル準備にかかる時間は分けて扱ってください．出力先に同名ファイルがある場合は上書きします．
+
+```bash
+read -rs -p 'API token> ' TEXT_TO_MOTION_API_TOKEN
+export TEXT_TO_MOTION_API_TOKEN
+python3 tools/stream-check.py --steps 10 --output standard.vrma
+python3 tools/stream-check.py --steps 4 --output fast.vrma
+python3 tools/stream-check.py --steps 4 --low-latency --output fast-low.vrma
+python3 tools/stream-check.py --poses initial --steps 4 --low-latency --output initial.vrma
+python3 tools/stream-check.py --poses both --steps 10 --output both.vrma
+```
+
+### curlでの確認
+
+```bash
+curl -N --fail-with-body http://127.0.0.1:8787/v1/motions \
+  -H "Authorization: Bearer $TEXT_TO_MOTION_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"engine":"ardy","planner":"none","use_jev":false,"format":"vrma","prompt":"Wave the right hand","duration":6,"stream":true,"steps":4,"seed":42,"low_latency":true}' \
+  -o wave.ndjson
+```
+
+`stream:false` にすると `format:vrma` は通常のバイナリを返します．保存拡張子は `.vrma` に変更してください．通常応答の `Server-Timing` に生成処理時間をミリ秒で記録します．
+
+逐次応答はUTF-8の `application/x-ndjson` です．HTTPの受信単位に依存せず，改行単位で読みます．リバースプロキシの応答バッファリングは無効にしてください．
+
+1. `meta` に `fps`，`numFrames`，`duration`（秒）が入ります．姿勢指定時は `poseConstraints` の `initial` と `target` で指定の受理を確認できます．姿勢の厳密な一致を示す値ではありません．
+2. `chunk` の `index` と `startFrame` は0から始まります．各キーの `t` は先頭からの秒数です．`tracks[bone]` の `r` は局所XYZオイラー角（度），`hips` の `p` は基準位置（0，0.9，0）からの変位（m）です．Horizon 40では通常40フレームで，区間境界と末尾では短くなります．
+3. `final` に `elapsed_ms` と，`format:vrma` なら `vrma_base64`，`format:json` なら `spec` が入ります．完成版には後処理や表情が反映されるため，途中の動作と差が生じます．
+4. 配信開始後の失敗は `error` イベントで通知します．finalのない切断も失敗です．クライアント切断時には上流通信を中止し，ARDYは次の中断チェックで処理を停止します．実行中のGPU計算が即座に止まる保証はありません．

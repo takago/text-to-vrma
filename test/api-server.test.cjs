@@ -661,3 +661,78 @@ test('ARDY authored sequences bypass planning and return a single VRMA', async t
   await assert.rejects(generateMotionWithArdy('walk', {segments, continuous:true,
     fetchImpl:async()=>Response.json(sampleSpec)}), {code:'ardy_mode_unsupported'});
 });
+
+test('ARDY controls and NDJSON arrive before final, including split records', async t => {
+  const {generateMotionWithArdy} = await import('../src/apiServer.js');
+  let sent, controller, signal;
+  const api = await startServer({generateArdy:(text, opts)=>generateMotionWithArdy(text,{
+    ...opts, fetchImpl:async (url,init)=>{
+      sent=JSON.parse(init.body); signal=init.signal;
+      if (!url.endsWith('/generate-stream')) return Response.json(structuredClone(sampleSpec));
+      return new Response(new ReadableStream({start(c){
+        controller=c;
+        c.enqueue(Buffer.from('{"type":"me'));
+        c.enqueue(Buffer.from('ta","fps":20,"numFrames":1}\n{"type":"chunk","tracks":{},"hips":[{}]}\n'));
+      }}));
+    }
+  })});
+  t.after(api.close);
+  const send = extra => fetch(api.url+'/v1/motions',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({engine:'ardy',prompt:'wave',planner:'none',use_jev:false,steps:4,seed:42,low_latency:true,...extra})});
+  for(const x of [{steps:0},{steps:11},{steps:4.5},{low_latency:1},{stream:'true'},{stream:true,continuous:false},{seed:-1}])
+    assert.equal((await send(x)).status,400);
+  assert.equal((await send({})).status,200);
+  assert.deepEqual([sent.steps,sent.lowLatency,sent.seed],[4,true,42]);
+  const res=await send({stream:true,format:'vrma'});
+  assert.match(res.headers.get('content-type'),/ndjson/);
+  assert.equal(sent.continuous,true);
+  const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let data='';
+  while(!data.includes('"startFrame"')) data+=(await reader.read()).value;
+  controller.enqueue(Buffer.from(JSON.stringify({type:'final',spec:{...sampleSpec,continuous:true}})+'\n'));
+  controller.close();
+  for(;;){const r=await reader.read();if(r.done) break;data+=r.value;}
+  const rows=data.trim().split('\n').map(JSON.parse);
+  assert.deepEqual(rows.map(r=>r.type),['meta','chunk','final']);
+  assert.equal(Buffer.from(rows[2].vrma_base64,'base64').toString('ascii',0,4),'glTF');
+  const broken=await send({stream:true});controller.close();
+  assert.equal(JSON.parse((await broken.text()).trim().split('\n').at(-1)).type,'error');
+  const cancelled=await send({stream:true});
+  await cancelled.body.cancel();
+  for(let i=0;i<50&&!signal.aborted;i++) await new Promise(r=>setTimeout(r,20));
+  assert.ok(signal.aborted); controller.close();
+});
+
+test('conditioned streams confirm endpoints before playback, including target-only', async t=>{
+  const {fromNormalizedPose}=await import('../src/poseConstraints.js');
+  const {generateMotionWithArdy}=await import('../src/apiServer.js');
+  const pose=fromNormalizedPose({},.9);
+  let omit=false;
+  const api=await startServer({generateArdy:(text,opts)=>generateMotionWithArdy(text,{...opts,
+    fetchImpl:async(url,init)=>{
+      assert.ok(url.endsWith('/generate-stream'));
+      const sent=JSON.parse(init.body);
+      const poseConstraints={initial:!!sent.initialPose,target:!!sent.targetPose,method:'ardy-fullbody'};
+      assert.deepEqual(sent.initialPose??sent.targetPose,pose);
+      const lines=[{type:'meta',fps:20,numFrames:1,poseConstraints:omit?undefined:poseConstraints},
+        {type:'chunk',tracks:{},hips:[{}]},
+        {type:'final',spec:{...sampleSpec,continuous:true,poseConstraints}}];
+      return new Response(lines.map(x=>JSON.stringify(x)+'\n').join(''));
+    }})});
+  t.after(api.close);
+  const send=extra=>fetch(api.url+'/v1/motions',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({engine:'ardy',planner:'none',prompt:'wave',stream:true,use_jev:false,...extra})});
+  for(const settings of [{initialPose:pose},{targetPose:pose},{initialPose:pose,targetPose:pose}]){
+    const res=await send(settings);
+    assert.equal(res.status,200);
+    const [meta,chunk,final]=(await res.text()).trim().split('\n').map(JSON.parse);
+    assert.equal(meta.poseConstraints.initial,!!settings.initialPose);
+    assert.equal(meta.poseConstraints.target,!!settings.targetPose);
+    assert.equal(chunk.index,0);
+    assert.deepEqual(final.spec.poseConstraints,meta.poseConstraints);
+    assert.equal(final.spec.loop,false);
+  }
+  assert.equal((await send({initialPose:pose,waypoints:[{x:0,z:0}]})).status,400);
+  omit=true;
+  assert.equal((await send({initialPose:pose})).status,502);
+});

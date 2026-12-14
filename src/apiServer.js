@@ -1,3 +1,4 @@
+import { validArdyOptions, streamWriter, readArdyStream } from './ardyStream.js';
 import { createServer } from 'node:http';
 import { validatePose, POSE_BONES } from './poseConstraints.js';
 import { randomUUID } from 'node:crypto';
@@ -86,7 +87,7 @@ export async function generateMotionWithArdy(text, {
   duration = 0,
   waypoints = null,
   fetchImpl = fetch,
-  plannerRequest, segments, continuous,
+  plannerRequest, segments, continuous, steps, seed, lowLatency, emit, signal,
   motionContext, initialPose, targetPose,
 } = {}) {
   const constrained = initialPose !== undefined || targetPose !== undefined;
@@ -109,6 +110,9 @@ export async function generateMotionWithArdy(text, {
   const body = segments ? { segments } : plan?.segments?.length
     ? { segments: plan.segments.map((s) => ({ text: s.text, duration: s.duration })) }
     : { text };
+  if (steps !== undefined) body.steps = steps;
+  if (seed !== undefined) body.seed = seed;
+  if (lowLatency !== undefined) body.lowLatency = lowLatency;
   if (continuous !== undefined) body.continuous = continuous;
   if (initialPose !== undefined) body.initialPose = initialPose;
   if (targetPose !== undefined) body.targetPose = targetPose;
@@ -132,7 +136,8 @@ export async function generateMotionWithArdy(text, {
 
   let res;
   try {
-    res = await fetchImpl(`${base}/generate`, {
+    res = await fetchImpl(`${base}/generate${emit ? '-stream' : ''}`, {
+      signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -151,7 +156,17 @@ export async function generateMotionWithArdy(text, {
     throw error;
   }
 
-  const spec = await res.json();
+  // Confirm conditioning before a client can play any of the preview.
+  const forward = async event => {
+    if (constrained && event.type === 'meta' &&
+        (event.poseConstraints?.initial !== (initialPose !== undefined) ||
+         event.poseConstraints?.target !== (targetPose !== undefined))) {
+      throw Object.assign(new Error('Missing ARDY stream pose confirmation'),
+        { status: 502, code: 'pose_constraints_unsupported' });
+    }
+    await emit(event);
+  };
+  const spec = emit ? await readArdyStream(res, forward) : await res.json();
   if (continuous !== undefined && spec.continuous !== continuous) {
     throw Object.assign(new Error('ARDY did not confirm continuous mode. Update and restart the engine.'),
       { status: 502, code: 'ardy_mode_unsupported' });
@@ -238,6 +253,10 @@ function openApiDocument() {
               type: 'object', anyOf: [{ required: ['prompt'] }, { required: ['engine', 'segments'], properties: { engine: { enum: ['ardy'] } } }],
               properties: {
                 prompt: { type: 'string', maxLength: 4000 },
+                steps: { type: 'integer', minimum: 1, maximum: 10, default: 10 },
+                seed: { type: 'integer', minimum: 0, maximum: 4294967295 },
+                low_latency: { type: 'boolean', default: false },
+                stream: { type: 'boolean', default: false, description: 'ARDY NDJSON. Supports initialPose and targetPose. Requires continuous generation.' },
                 continuous: { type: 'boolean', description: 'ARDY history carry-over. Omit for automatic selection.' },
                 segments: { type: 'array', minItems: 1, maxItems: 12, items: {
                   type: 'object', required: ['text', 'duration'], properties: {
@@ -256,7 +275,7 @@ function openApiDocument() {
                 duration: { type: 'number', exclusiveMinimum: 0, description: 'ardyのみ: 生成する長さ(秒)' },
                 ...Object.fromEntries(['initialPose', 'targetPose'].map(name => [name, {
                   type: 'object', required: ['rotations', 'hipsOffset'], additionalProperties: false,
-                  description: 'ARDY Core27 only; canonical VRMA pose, local xyzw unit quaternions, hip offset from 0.9m rest pelvis. Non-streaming; incompatible with waypoints.',
+                  description: 'ARDY Core27 only; canonical VRMA pose, local xyzw unit quaternions, hip offset from 0.9m rest pelvis. Streaming supported; incompatible with waypoints.',
                   properties: {
                     rotations: { type: 'object', required: POSE_BONES, additionalProperties: false,
                       properties: Object.fromEntries(POSE_BONES.map(b => [b, { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' } }])) },
@@ -271,7 +290,7 @@ function openApiDocument() {
               },
             } } },
           },
-          responses: { 200: { description: 'Generated motion' }, 400: { description: 'Invalid request' } },
+          responses: { 200: { description: 'JSON, VRMA or NDJSON (meta, chunk*, final or error)' }, 400: { description: 'Invalid request' } },
         },
       },
       '/v1/vrma': {
@@ -454,7 +473,14 @@ export function createApiServer({
             return;
           }
         }
+        if (!validArdyOptions(body)) {
+          return apiError(res, 400, 'ARDY専用の生成設定が不正です．stepsは1〜10，streamとlow_latencyは真偽値です．streamとcontinuous=falseは併用できません．', 'invalid_ardy_options', corsHeaders);
+        }
         const { segments, continuous } = body;
+        const abort = new AbortController();
+        res.once('close', () => { if (!res.writableEnded) abort.abort(); });
+        const emit = body.stream ? streamWriter(res, corsHeaders, abort.signal) : null;
+        const started = performance.now();
         if (continuous !== undefined && (engine !== 'ardy' || typeof continuous !== 'boolean'
             || (!continuous && (constrained || body.waypoints?.length)))) {
           return apiError(res, 400, 'continuousはARDY専用の真偽値です．姿勢や経由地指定時はfalseにできません．', 'invalid_continuous', corsHeaders);
@@ -544,7 +570,9 @@ export function createApiServer({
         if (engine === 'ardy') {
           const planner = actions ? 'none' : body.planner ?? 'codex';
           spec = await generateArdy(prompt, {
-            segments: actions, continuous,
+            segments: actions, continuous: emit ? true : continuous,
+            steps: body.steps, seed: body.seed, lowLatency: body.low_latency,
+            emit, signal: abort.signal,
             ardyUrl,
             apiKey: planner === 'openai' ? apiKey : planner === 'claude' ? claudeApiKey : '',
             ...(planner === 'codex' ? { plannerRequest: codexRequest } : planner === 'claude' && claudeApiKey ? { plannerRequest: callClaude } : {}),
@@ -573,6 +601,14 @@ export function createApiServer({
         const semanticContext = toMotionSemanticContext(motionContext);
         if (semanticContext) spec = { ...spec, jevContext: semanticContext };
 
+        if (emit) {
+          const output = body.format === 'vrma'
+            ? { vrma_base64: Buffer.from(build(spec)).toString('base64') } : { spec };
+          await emit({ type: 'final', ...output, elapsed_ms: Math.round(performance.now() - started) });
+          res.end();
+          return;
+        }
+        if (engine === 'ardy') res.setHeader('Server-Timing', 'motion;dur=' + Math.round(performance.now() - started));
         if (body.format === 'vrma') {
           const payload = Buffer.from(build(spec));
           res.writeHead(200, {
@@ -635,6 +671,11 @@ export function createApiServer({
 
       apiError(res, 404, 'エンドポイントが見つかりません', 'not_found', corsHeaders);
     } catch (error) {
+      if (res.destroyed || res.writableEnded) return;
+      if (res.headersSent) {
+        res.end(JSON.stringify({ type: 'error', error: error.status ? error.message : 'ARDY stream failed' }) + '\n');
+        return;
+      }
       console.error('[Text-To-VRMA API]', error);
       apiError(
         res,

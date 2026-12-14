@@ -37,6 +37,33 @@ class StreamingTests(unittest.TestCase):
         exec(compile(ast.Module(body=functions, type_ignores=[]), "server.py", "exec"), namespace)
         self.generate = namespace["_generate_motion_streaming"]
 
+    def test_conditioned_chunk_boundaries(self):
+        from pose_condition import pose_keyframes
+        from test_pose_condition import pose
+        for n in (20,40,60,100,200,240,400):
+            for mode in (1,2,3):
+                for multi in (True,False):
+                    with self.subTest(n=n,mode=mode,multi=multi):
+                        self.calls.clear()
+                        keys=pose_keyframes(pose() if mode&1 else None,pose() if mode&2 else None,n)
+                        mask=torch.zeros(1,n,1)
+                        mask[:,list(keys)]=1
+                        segments=[('a',12),('b',n-12)] if multi else [('a',n)]
+                        chunks=[]
+                        out=self.generate(segments,4,mask.clone(),mask.clone(),low_latency=True,
+                            initial_only=mode==1,on_chunk=lambda buf,pos,total: chunks.append((pos,buf[:,pos:].clone())))
+                        self.assertTrue(torch.equal(out,torch.cat([v for p,v in chunks],1)))
+                        seen=[]
+                        for (pos,chunk),call in zip(chunks,self.calls,strict=True):
+                            hist=call['init_history_sequence']
+                            h=0 if hist is None else hist.shape[1]
+                            if mode==1:
+                                self.assertEqual(call['num_frames'],h+40)
+                            ids=call['motion_mask'][0,:,0].nonzero().flatten().tolist()
+                            self.assertTrue(all(j>=h for j in ids))
+                            seen.extend(j+pos-h for j in ids if j<h+chunk.shape[1])
+                        self.assertEqual(seen,list(keys))
+
     def test_sequence_history_crosses_short_segment_boundaries(self):
         result = self.generate([("walk", 20), ("wave", 12), ("bow", 16)], 8)
         self.assertEqual(self.encodes, ["walk", "wave", "bow"])

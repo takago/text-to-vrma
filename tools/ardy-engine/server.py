@@ -399,7 +399,7 @@ def _resolve_history_frames(value, patch, default):
 def _generate_motion_streaming(
     segments: list, steps: int, observed=None, mask=None, on_chunk=None, cfg=2.0,
     progress_base=0.0, progress_span=1.0,
-    low_latency=False, cancelled=None, history_frames=None,
+    low_latency=False, cancelled=None, history_frames=None, initial_only=False,
 ):
     """デモと同じチャンク逐次生成。セグメントごとにプロンプトを切り替える。
 
@@ -454,7 +454,9 @@ def _generate_motion_streaming(
         remaining = max(0, num_frames - (pos + horizon))
         future_len = min(remaining, _max_window - hist_len - horizon)
         future_len = max(0, future_len // PATCH * PATCH)
-        if low_latency and mask is None:
+        # Only frame zero is constrained in initial-only mode. Keep its
+        # mask, but there are no future constraints to anticipate.
+        if low_latency and (mask is None or initial_only):
             future_len = 0
         window_frames = hist_len + horizon + future_len
         # ウェイポイント制約: 窓に対応する区間を切り出し、履歴部分は無効化
@@ -509,7 +511,7 @@ def _roty(angle):
     return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
 
 
-def _generate_stitched(segments: list, steps: int, cfg: float, history_frames=None):
+def _generate_stitched(segments: list, steps: int, cfg: float, history_frames=None, low_latency=False):
     """セグメントごとに独立生成し、位置・向きを揃えて縫い合わせる。
 
     連続生成 (履歴引き継ぎ) は直前の動きの慣性が勝って新しい動作
@@ -527,7 +529,7 @@ def _generate_stitched(segments: list, steps: int, cfg: float, history_frames=No
     for en, nf in segments:
         PROGRESS["text"] = en
         motion = _generate_motion_streaming(
-            [(en, nf)], steps, cfg=cfg,
+            [(en, nf)], steps, cfg=cfg, low_latency=low_latency,
             progress_base=done / total, progress_span=nf / total, history_frames=history_frames,
         )
         o = to_numpy(model.motion_rep.inverse(motion, is_normalized=True))
@@ -882,8 +884,8 @@ def generate_spec(
     if continuous is False and (conditioned or waypoints or on_chunk is not None):
         raise ValueError("Independent segments cannot use pose, path or streaming constraints")
     if conditioned:
-        if waypoints or on_chunk is not None:
-            raise PoseError('pose conditioning cannot be combined with waypoints or streaming yet')
+        if waypoints:
+            raise PoseError('pose conditioning cannot be combined with waypoints')
         # Preserve native conditioned arm rotations during VRMA retargeting.
         arm_spread = 0.0
     steps = int(steps) if steps else NUM_BASE_STEPS
@@ -936,7 +938,7 @@ def generate_spec(
             # 履歴引き継ぎだと直前動作の慣性で新しい動作が発火しないことがあるため
             use_stitch = continuous is not True and len(segments) > 1 and not waypoints and on_chunk is None and not conditioned
             if use_stitch:
-                local_np, root_np, fc_np = _generate_stitched(segments, steps, cfg, history_frames=history_frames)
+                local_np, root_np, fc_np = _generate_stitched(segments, steps, cfg, history_frames=history_frames, low_latency=low_latency)
                 output = {
                     "local_rot_mats": torch.tensor(local_np, dtype=torch.float32, device=DEVICE)[None],
                     "root_positions": torch.tensor(root_np, dtype=torch.float32, device=DEVICE)[None],
@@ -945,6 +947,7 @@ def generate_spec(
             else:
                 motion = _generate_motion_streaming(
                     segments, steps, observed, cmask, on_chunk, cfg,
+                    initial_only=initial_pose is not None and target_pose is None,
                     low_latency=low_latency, cancelled=cancelled, history_frames=history_frames,
                 )
                 output = model.motion_rep.inverse(motion, is_normalized=True)
@@ -1113,6 +1116,7 @@ class Handler(BaseHTTPRequestHandler):
                 segments_req, req.get("postprocess", True), req.get("waypoints"),
                 cfg=req.get("cfg"), history_frames=req.get("historyFrames"),
                 motion_context=req.get("motionContext"),
+                low_latency=req.get("lowLatency") is True,
                 initial_pose=req.get("initialPose"), target_pose=req.get("targetPose"), continuous=req.get("continuous"),
             )
             print(f"generated '{spec['name'][:50]}' ({spec['duration']}s) in {time.time()-t0:.1f}s", flush=True)
@@ -1228,9 +1232,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": "text or segments is required"})
             return
 
-        if req.get("initialPose") is not None or req.get("targetPose") is not None:
-            self._send(400, {"error": "pose conditioning is supported by /generate, not /generate-stream"})
+        initial, target = req.get("initialPose"), req.get("targetPose")
+        conditioned = initial is not None or target is not None
+        if req.get("continuous", True) is not True or (conditioned and req.get("waypoints")):
+            self._send(400, {"error": "Streaming requires continuous generation; poses exclude waypoints"})
             return
+        if conditioned:
+            try:
+                pose_keyframes(initial, target, 2)  # Validate before committing NDJSON headers.
+            except PoseError as exc:
+                self._send(400, {"error": str(exc)})
+                return
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
         self.send_header("Access-Control-Allow-Origin", self._cors_origin())
@@ -1245,6 +1257,8 @@ class Handler(BaseHTTPRequestHandler):
 
         arm = req.get("armSpread")
         arm = ARGS.arm_spread if arm is None else max(0.0, min(20.0, float(arm)))
+        if conditioned:
+            arm = 0.0  # Same shoulder convention as the final conditioned VRMA.
         state = {"meta_sent": False}
 
         def cancelled():
@@ -1256,7 +1270,11 @@ class Handler(BaseHTTPRequestHandler):
 
         def on_chunk(chunk, pos, total):
             if not state["meta_sent"]:
-                emit({"type": "meta", "fps": FPS, "numFrames": total, "duration": round(total / FPS, 3)})
+                meta = {"type": "meta", "fps": FPS, "numFrames": total, "duration": round(total / FPS, 3)}
+                if conditioned:
+                    meta["poseConstraints"] = {"initial": initial is not None, "target": target is not None,
+                                               "method": "ardy-fullbody"}
+                emit(meta)
                 state["meta_sent"] = True
             out = to_numpy(model.motion_rep.inverse(chunk, is_normalized=True))
             glob, root = out["global_rot_mats"], out["root_positions"]
@@ -1273,7 +1291,8 @@ class Handler(BaseHTTPRequestHandler):
             spec = generate_spec(
                 text, req.get("duration"), req.get("seed"), req.get("steps"), arm,
                 segments_req, req.get("postprocess", True), req.get("waypoints"),
-                on_chunk=on_chunk,
+                on_chunk=on_chunk, continuous=req.get("continuous"),
+                initial_pose=initial, target_pose=target,
                 cfg=req.get("cfg"), low_latency=req.get("lowLatency") is True,
                 cancelled=cancelled,
                 motion_context=req.get("motionContext"), history_frames=req.get("historyFrames"),

@@ -34,7 +34,7 @@ curl --fail-with-body \
 
 `YOUR_API_TOKEN` は `.env` の `TEXT_TO_MOTION_API_TOKEN` に置き換えてください．
 
-`targetPose` も同じ形式で指定できます．立ち姿をモデルに任せる場合は省略してください．20ボーンは `src/poseConstraints.js` の `POSE_BONES` で定義されています．既存の `/generate` にも同じフィールドを追加しました（`text` を指定）．`/generate-stream` と経由地の同時指定には未対応です．従来の姿勢指定なしの生成は従来どおりです．
+`targetPose` も同じ形式で指定できます．立ち姿をモデルに任せる場合は省略してください．20ボーンは `src/poseConstraints.js` の `POSE_BONES` で定義されています．既存の `/generate` にも同じフィールドを追加しました（`text` を指定）．`/generate-stream` でも開始・終了姿勢に対応します．公開APIは `stream: true` を指定します．経由地と姿勢指定は併用できません．姿勢指定時は途中のチャンクでも完成版と同様に腕の開きの追加補正を無効化します．従来の姿勢指定なしの生成は従来どおりです．
 
 ## 実装と制限
 
