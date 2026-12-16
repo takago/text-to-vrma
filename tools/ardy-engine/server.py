@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 from http_input import read_json_object, RequestError
-from motion_planning import (estimate_duration, _locomotion_speed, waypoint_duration,
+from motion_planning import (_locomotion_speed, waypoint_duration,
                              _resolve_history_frames, resolve_segments, _apply_motion_context)
 from motion_streaming import generate_motion_streaming
 from rolling_sessions import RollingSessions, SessionError, segment_frame_counts
