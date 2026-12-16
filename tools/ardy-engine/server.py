@@ -24,6 +24,10 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
+from http_input import read_json_object, RequestError
+from motion_planning import (estimate_duration, _locomotion_speed, waypoint_duration,
+                             _resolve_history_frames, resolve_segments, _apply_motion_context)
+from motion_streaming import generate_motion_streaming
 from rolling_sessions import RollingSessions, SessionError, segment_frame_counts
 from pose_condition import PoseError, pose_keyframes, build_conditions, CORE_JOINTS
 
@@ -263,35 +267,9 @@ def maybe_translate(text: str):
     return english, text
 
 
-# 自動判定 (estimate_duration) の上限。手動指定にはこの上限は適用しない
-AUTO_MAX_DURATION = 60.0
-# 手動指定の安全上限 (秒)。実質無制限だが、誤入力による極端な生成
-# (時間・メモリの暴走) を防ぐための最終ガードとして残す
-MAX_DURATION = 3600.0
-
 # --- 進捗トラッキング ---
 # stage: translate (翻訳・エンコード) → generate (チャンク生成、fractionが本当の進捗) → finalize (変換)
 PROGRESS = {"active": False, "stage": "", "started": 0.0, "fraction": 0.0, "text": ""}
-
-
-def estimate_duration(english: str, original: str | None) -> float:
-    """プロンプト内容からモーション長 (秒) を推定する。"""
-    t = english.lower()
-    base = 5.0
-    # 連続動作 (「〜してから〜」等) は接続表現の数だけ延長
-    seq = len(re.findall(r"\b(then|after that|afterwards|next|followed by)\b|,| and ", t))
-    base += 3.0 * min(seq, 6)
-    # 移動・リズム系はサイクルを見せるため長めに
-    if re.search(r"danc|run|jog|walk|march|stroll|wander|sneak|stagger", t):
-        base += 4.0
-    if re.search(r"in a circle|around|back and forth|repeatedly|keep", t):
-        base += 3.0
-    if re.search(r"slowly|slow|gradually", t):
-        base += 2.0
-    # 単発ジェスチャは短く
-    if seq == 0 and re.search(r"^\s*(a person )?(wave|bow|nod|clap|salute|point)s?\b", t):
-        base = 3.5
-    return max(3.0, min(AUTO_MAX_DURATION, base))
 
 
 VRM_SCALE = (0.9 - 0.08) / 0.896  # retarget.py の LEG_SCALE と同じ (アプリ座標 = Core座標 × scale)
@@ -364,140 +342,17 @@ def build_waypoint_conditions(waypoints, num_frames):
     return observed, mask
 
 
-def _locomotion_speed(english: str) -> float:
-    """テキストから移動速度 (m/s) を推定する。経路制約のペース配分に使う。"""
-    t = english.lower()
-    if re.search(r"run|dash|sprint", t):
-        return 2.5
-    if re.search(r"jog", t):
-        return 1.8
-    if re.search(r"skip|hop", t):
-        return 1.4
-    if re.search(r"sneak|crawl|tip.?toe|creep|stagger", t):
-        return 0.5
-    return 1.0
-
-
-def waypoint_duration(waypoints, speed: float = 1.0) -> float:
-    """経由地の合計距離から所要時間を見積もる (開始1秒+移動+停止余白2秒)。"""
-    prev, dist = (0.0, 0.0), 0.0
-    for w in waypoints:
-        p = (float(w["x"]), float(w["z"]))
-        dist += ((p[0] - prev[0]) ** 2 + (p[1] - prev[1]) ** 2) ** 0.5
-        prev = p
-    return max(4.0, min(MAX_DURATION, dist / speed + 3.0))
-
-
-def _resolve_history_frames(value, patch, default):
-    if value is None:
-        return default
-    if isinstance(value, bool) or not isinstance(value, int) or not 4 <= value <= 80 or value % patch:
-        raise ValueError(f"historyFrames must be an integer from 4 to 80, divisible by {patch}")
-    return value
-
-
 def _generate_motion_streaming(
     segments: list, steps: int, observed=None, mask=None, on_chunk=None, cfg=2.0,
     progress_base=0.0, progress_span=1.0,
     low_latency=False, cancelled=None, history_frames=None, initial_only=False,
 ):
-    """デモと同じチャンク逐次生成。セグメントごとにプロンプトを切り替える。
-
-    バッチAPI (model.__call__) は各チャンクで残り全フレームを処理するため
-    長尺で二次関数的に遅くなる。autoregressive_step で「履歴+1ホライズン」だけを
-    処理すればコストは長さに比例し、チャンクごとに本当の進捗も取れる。
-    プロンプトはチャンク開始フレームが属するセグメントのものを使う (ARDYの
-    ストリーミングテキスト条件付けと同じ仕組み)。
-
-    Args:
-        segments: [(english_text, num_frames), ...]
-    """
-    history_frames = _resolve_history_frames(history_frames, PATCH, HISTORY)
-    horizon = model.gen_horizon_len
-    # Encode only the active segment. Later descriptions must not delay the
-    # first playable chunk, and each segment still uses the same full encoder.
-    feats = {}
-    bounds = []  # セグメント開始フレーム
-    acc = 0
-    for _, nf in segments:
-        bounds.append(acc)
-        acc += nf
-    num_frames = acc
-    motion = None  # 正規化済みハイブリッドモーション [1, T, F]
-    while motion is None or motion.shape[1] < num_frames:
-        if cancelled and cancelled():
-            raise ConnectionAbortedError("generation stream disconnected")
-        pos = 0 if motion is None else motion.shape[1]
-        seg_idx = max(i for i, b in enumerate(bounds) if b <= pos)
-        if seg_idx not in feats:
-            feats[seg_idx] = model._encode_text([segments[seg_idx][0]])
-        if cancelled and cancelled():
-            raise ConnectionAbortedError("generation stream disconnected")
-        text_feat, text_pad_mask = feats[seg_idx]
-        PROGRESS["text"] = segments[seg_idx][0]
-        if motion is None:
-            hist, hist_len = None, 0
-            init_transl = torch.zeros(1, model.motion_rep.nfeats_dict["root_pos"], device=DEVICE)
-            init_heading = torch.zeros(1, device=DEVICE)
-        else:
-            # セグメント切替直後は履歴を短くして新プロンプトへ素早く遷移させる
-            # (長い履歴は直前の動きの慣性が勝ち、テキスト切替が効かない)。
-            # 単一セグメントでは従来通り HISTORY まで履歴を使う
-            frames_since_seg = pos - bounds[seg_idx]
-            max_hist = min(history_frames, frames_since_seg + PATCH * 2)
-            hist_len = min(motion.shape[1], max_hist) // PATCH * PATCH
-            hist_len = max(hist_len, PATCH)
-            hist = motion[:, -hist_len:]
-            init_transl, init_heading = None, None
-        # 未来領域: 制約 (ウェイポイント等) を先読みさせるための空きトークン。
-        # 訓練10秒窓に収める
-        remaining = max(0, num_frames - (pos + horizon))
-        future_len = min(remaining, _max_window - hist_len - horizon)
-        future_len = max(0, future_len // PATCH * PATCH)
-        # Only frame zero is constrained in initial-only mode. Keep its
-        # mask, but there are no future constraints to anticipate.
-        if low_latency and (mask is None or initial_only):
-            future_len = 0
-        window_frames = hist_len + horizon + future_len
-        # ウェイポイント制約: 窓に対応する区間を切り出し、履歴部分は無効化
-        # (デモ GenerationMixin._generate_step と同じ扱い)
-        win_mask = win_observed = None
-        if mask is not None:
-            start = pos - hist_len
-            win_mask = mask[:, start:start + window_frames].clone()
-            win_observed = observed[:, start:start + window_frames].clone()
-            if win_mask.shape[1] < window_frames:  # 終端で足りない分はゼロ埋め
-                pad = window_frames - win_mask.shape[1]
-                win_mask = torch.nn.functional.pad(win_mask, (0, 0, 0, pad))
-                win_observed = torch.nn.functional.pad(win_observed, (0, 0, 0, pad))
-            win_mask[:, :hist_len] = 0.0
-            win_observed[:, :hist_len] = 0.0
-        samples = model.autoregressive_step(
-            num_frames=window_frames,
-            num_denoising_steps=steps,
-            motion_mask=win_mask,
-            observed_motion=win_observed,
-            cfg_weight=(cfg, 2.0),
-            text_feat=text_feat,
-            text_pad_mask=text_pad_mask,
-            init_history_sequence=hist,
-            init_global_translation=init_transl,
-            init_first_heading_angle=init_heading,
-        )
-        new = samples[:, hist_len:]
-        # チャンクをセグメント境界に整列: 境界を越えた分は捨てて、
-        # 次のチャンクが新セグメントのプロンプトで境界ちょうどから始まるようにする
-        next_bound = min((b for b in bounds if b > pos), default=num_frames)
-        keep = max(PATCH, (next_bound - pos) // PATCH * PATCH) if next_bound - pos < new.shape[1] else new.shape[1]
-        new = new[:, :keep]
-        motion = new if motion is None else torch.cat([motion, new], dim=1)
-        PROGRESS["fraction"] = min(0.99, progress_base + progress_span * motion.shape[1] / num_frames)
-        if on_chunk is not None:
-            end = min(motion.shape[1], num_frames)
-            if end > pos:
-                # Invert with the full prefix so root integration keeps its origin.
-                on_chunk(motion[:, :end], pos, num_frames)
-    return motion[:, :num_frames]
+    return generate_motion_streaming(
+        segments, steps, observed, mask, on_chunk, cfg, progress_base, progress_span,
+        low_latency, cancelled, history_frames, initial_only,
+        model=model, torch=torch, device=DEVICE, patch=PATCH, history=HISTORY,
+        max_window=_max_window, progress=PROGRESS,
+    )
 
 
 def _hips_yaw(rot):
@@ -567,136 +422,9 @@ def _generate_stitched(segments: list, steps: int, cfg: float, history_frames=No
     return out_local, out_root, out_fc
 
 
-# 「〜してから」等の日本語接続表現。GPTなしでもセグメント分割できるようにする
-JP_SEQUENCE_RE = re.compile(r"てから|それから|そのあと|その後|、そして|。そして|、次に|。次に")
-
-
-def _split_japanese_sequence(text: str):
-    """日本語の連続動作表現を分割する。分割できなければ [text] を返す。"""
-    parts = []
-    rest = text
-    while True:
-        m = JP_SEQUENCE_RE.search(rest)
-        if not m:
-            break
-        head = rest[: m.end()].rstrip("、。 ")
-        if head:
-            parts.append(head)
-        rest = rest[m.end():].lstrip("、。 ")
-    if rest.strip():
-        parts.append(rest.strip())
-    return parts if len(parts) > 1 else [text]
-
-
 def _resolve_segments(text, duration, segments_req):
-    """リクエストを [(english, num_frames), ...] と表示名に正規化する。"""
-    if segments_req:
-        segments, originals = [], []
-        for seg in segments_req[:12]:
-            seg_text = str(seg.get("text", "")).strip()
-            if not seg_text:
-                continue
-            english, original = maybe_translate(seg_text)
-            seg_dur = seg.get("duration") or estimate_duration(english, original)
-            nf = max(PATCH, int(float(seg_dur) * FPS) // PATCH * PATCH)
-            segments.append((english, nf))
-            originals.append(original or english)
-        if not segments:
-            raise ValueError("segments に有効なテキストがありません")
-        # 合計が安全上限を超える場合のみ比例縮小する (通常は指定どおり)
-        total = sum(nf for _, nf in segments)
-        max_frames = int(MAX_DURATION * FPS)
-        if total > max_frames:
-            ratio = max_frames / total
-            segments = [(en, max(PATCH, int(nf * ratio) // PATCH * PATCH)) for en, nf in segments]
-        name = " / ".join(en for en, _ in segments)
-        return segments, name, None
-    # GPT計画なしでも「〜してから」等の連続動作はセグメント分割する
-    parts = _split_japanese_sequence(text.strip())
-    if len(parts) > 1 and duration is None:
-        return _resolve_segments(text, None, [{"text": p} for p in parts])
-    english, original = maybe_translate(text.strip())
-    if duration is None:
-        duration = estimate_duration(english, original)
-        print(f"auto duration: {duration:.1f}s for '{english[:50]}'", flush=True)
-    # 下限は0.1秒 (実際は下の num_frames が最小PATCHフレーム=約0.2秒に丸める)
-    duration = max(0.1, min(MAX_DURATION, float(duration)))
-    num_frames = max(PATCH, int(duration * FPS) // PATCH * PATCH)
-    return [(english, num_frames)], english, original
-
-
-def _apply_motion_context(segments, context):
-    """Add bounded acting qualities, never a selected gesture or a new action.
-
-    The motion descriptions remain primary. Only validated categorical/numeric
-    evidence may add a quality that is not already stated in that segment.
-    """
-    info = {"bodyApplied": False, "fields": [], "segmentsApplied": 0}
-    if not isinstance(context, dict):
-        return segments, info
-    confidences = context.get("confidences")
-    confidences = confidences if isinstance(confidences, dict) else {}
-
-    def number(value):
-        return (isinstance(value, (int, float)) and not isinstance(value, bool)
-                and 0 <= value <= 1)
-
-    def reliable(name):
-        score = confidences.get(name, context.get("confidence", 0))
-        uncertain = context.get("uncertain_fields", [])
-        return number(score) and score >= 0.55 and name not in (uncertain if isinstance(uncertain, list) else [])
-
-    # These describe execution qualities, not an action library. Missing,
-    # neutral, or uncertain evidence leaves the requested motion untouched.
-    patterns = {
-        "emotion": r"\b(happy|happi\w*|joy\w*|sad\w*|angry|angril\w*|anger|surpris\w*|fear\w*|afraid|embarrass\w*|confus\w*|excit\w*|affection\w*|disgust\w*|calm\w*|neutral|emotion\w*)\b",
-        "energy": r"\b(energetic\w*|vigorous\w*|forceful\w*|gentl\w*|soft\w*|tired|exhaust\w*|exertion|relax\w*|intense\w*|powerful\w*|delicate\w*)\b",
-        "scale": r"\b(small\w*|large\w*|big|wide\w*|broad\w*|narrow\w*|tiny|subtle\w*|amplitude|compact\w*|exaggerat\w*)\b",
-        "tempo": r"\b(slow\w*|fast\w*|quick\w*|rapid\w*|brisk\w*|rush\w*|gradual\w*|hurri\w*|unhurried\w*|steady|pace|tempo|speed)\b",
-    }
-    emotion = context.get("emotion")
-    emotions = {"joy", "sadness", "anger", "surprise", "fear", "embarrassment",
-                "confusion", "excitement", "affection", "disgust"}
-    result = []
-    used = set()
-    for index, (text, frames) in enumerate(segments):
-        hints, fields = [], []
-        if (index == 0 and isinstance(emotion, str) and emotion in emotions
-                and reliable("emotion") and reliable("intensity")
-                and number(context.get("emotion_intensity"))
-                and context["emotion_intensity"] >= 0.15
-                and not re.search(patterns["emotion"], text, re.I)):
-            # Jev's emotion describes the start, not a later dramatic change.
-            intensity = context["emotion_intensity"]
-            strength = "subtle" if intensity < 0.4 else "moderate" if intensity < 0.7 else "strong"
-            hints.append("initial " + strength + " " + emotion)
-            fields.extend(["emotion", "emotion_intensity"])
-        energy = context.get("movement_energy")
-        if reliable("energy") and number(energy) and not re.search(patterns["energy"], text, re.I):
-            if energy < 0.3:
-                hints.append("low exertion")
-                fields.append("movement_energy")
-            elif energy > 0.7:
-                hints.append("energetic execution")
-                fields.append("movement_energy")
-        scale = context.get("movement_scale")
-        if (isinstance(scale, str) and scale in {"small", "large"} and reliable("scale")
-                and not re.search(patterns["scale"], text, re.I)):
-            hints.append("compact movement" if scale == "small" else "broad movement")
-            fields.append("movement_scale")
-        tempo = context.get("tempo")
-        if (isinstance(tempo, str) and tempo in {"slow", "fast"} and reliable("tempo")
-                and not re.search(patterns["tempo"], text, re.I)):
-            hints.append("unhurried tempo" if tempo == "slow" else "brisk tempo")
-            fields.append("tempo")
-        if hints:
-            text = text.rstrip() + " Acting quality: " + ", ".join(hints) + "."
-            info["segmentsApplied"] += 1
-            used.update(fields)
-        result.append((text, frames))
-    info["fields"] = sorted(used)
-    info["bodyApplied"] = bool(used)
-    return result, info
+    return resolve_segments(text, duration, segments_req,
+                            fps=FPS, patch=PATCH, translate=maybe_translate)
 
 
 def _session_plan(request):
@@ -1029,12 +757,13 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _read_json_body(self):
-        """Content-Lengthを検証してJSONボディを読む (上限超過はNoneを返す)"""
-        length = int(self.headers.get("Content-Length", 0))
-        if length > MAX_REQUEST_BYTES:
-            self._send(413, {"error": "request too large"})
+        """Validate request framing and JSON once for all POST endpoints."""
+        try:
+            return read_json_object(self.headers, self.rfile, MAX_REQUEST_BYTES)
+        except RequestError as error:
+            self.close_connection = True
+            self._send(error.status, {"error": str(error)})
             return None
-        return json.loads(self.rfile.read(length) or b"{}")
 
     def do_OPTIONS(self):
         self._send(204, {})

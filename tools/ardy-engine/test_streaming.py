@@ -1,21 +1,20 @@
 """Exercise streaming window/cancellation logic without loading model weights."""
 import ast
+from functools import partial
 import io
 import json
 from pathlib import Path
-import re
 import time
 from types import SimpleNamespace
 import unittest
 
 import torch
+from motion_streaming import generate_motion_streaming
+from motion_planning import _apply_motion_context
 
 
 class StreamingTests(unittest.TestCase):
     def setUp(self):
-        source = ast.parse(Path(__file__).with_name("server.py").read_text(encoding="utf-8"))
-        functions = [node for node in source.body if isinstance(node, ast.FunctionDef)
-                     and node.name in {"_generate_motion_streaming", "_resolve_history_frames"}]
         self.calls = []
         self.encodes = []
 
@@ -32,10 +31,9 @@ class StreamingTests(unittest.TestCase):
         model = SimpleNamespace(gen_horizon_len=40, _encode_text=encode,
                                 autoregressive_step=step,
                                 motion_rep=SimpleNamespace(nfeats_dict={"root_pos": 3}))
-        namespace = dict(torch=torch, model=model, DEVICE="cpu", HISTORY=40, PATCH=4,
-                         _max_window=200, PROGRESS={})
-        exec(compile(ast.Module(body=functions, type_ignores=[]), "server.py", "exec"), namespace)
-        self.generate = namespace["_generate_motion_streaming"]
+        self.generate = partial(generate_motion_streaming, torch=torch, model=model,
+                                device="cpu", history=40, patch=4, max_window=200,
+                                progress={})
 
     def test_conditioned_chunk_boundaries(self):
         from pose_condition import pose_keyframes
@@ -133,12 +131,7 @@ class StreamingTests(unittest.TestCase):
 
 class MotionContextTests(unittest.TestCase):
     def setUp(self):
-        source = ast.parse(Path(__file__).with_name("server.py").read_text(encoding="utf-8"))
-        nodes = [node for node in source.body if isinstance(node, ast.FunctionDef)
-                 and node.name == "_apply_motion_context"]
-        namespace = {"re": re}
-        exec(compile(ast.Module(body=nodes, type_ignores=[]), "server.py", "exec"), namespace)
-        self.apply = namespace["_apply_motion_context"]
+        self.apply = _apply_motion_context
 
     def test_missing_neutral_and_untrusted_context_preserve_motion(self):
         source = [("An acrobat balances on a rail.", 80)]

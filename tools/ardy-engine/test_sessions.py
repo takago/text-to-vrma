@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 import torch
 
 from rolling_sessions import RollingSessions, SessionError, segment_frame_counts
+from motion_planning import _apply_motion_context
 
 
 def server_nodes(names, namespace):
@@ -390,10 +391,11 @@ class NativeWindowTests(unittest.TestCase):
                                 _encode_init_history=lambda history, batch: (None, (history[:, -1] + 1).expand(-1, 3), torch.zeros(batch)),
                                 motion_rep=SimpleNamespace(nfeats_dict={"root_pos": 3}, inverse=inverse,
                                     unnormalize=lambda value: value, get_root_heading_angle=lambda value: torch.zeros(*value.shape[:2])))
-        namespace = server_nodes({"_session_plan", "_generate_session_chunk", "_apply_motion_context"},
+        namespace = server_nodes({"_session_plan", "_generate_session_chunk"},
                                  dict(torch=torch, re=re, FPS=20, PATCH=4, GEN_LOCK=threading.Lock(),
                                       model=model, DEVICE="cpu", NUM_BASE_STEPS=8,
                                       SessionError=SessionError, maybe_translate=translate,
+                                      _apply_motion_context=_apply_motion_context,
                                       segment_frame_counts=segment_frame_counts,
                                       to_numpy=lambda value: value, spec_from_arrays=fragment))
         self.registry = RollingSessions(20, 8, 4, namespace["_generate_session_chunk"],
